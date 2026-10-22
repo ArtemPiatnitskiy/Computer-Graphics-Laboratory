@@ -5,22 +5,31 @@ layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec3 inColor;
 
 layout(location = 0) out vec3 fragNormal;
-layout(location = 1) out vec3 fragColor;
+layout(location = 1) out vec3 fragWorldPosition;
 
-layout(std140, set = 0, binding = 0) uniform Transform {
+layout(std140, set = 0, binding = 0) uniform Scene {
+    mat4 view_projection;
+    vec4 camera_position;
+    vec4 ambient; // RGB цвет + интенсивность
+    vec4 light_direction; // XYZ — направление к источнику; W не используется
+    vec4 light_color_intensity; // RGB цвет + интенсивность
+    uvec4 light_counts; // X — число точечных источников; Y — прожекторов; ZW пока не используются
+} scene;
+
+layout(std140, set = 1, binding = 0) uniform ModelData {
     mat4 model;
-    mat4 view;
-    mat4 projection;
     vec4 color;
-} transform;
-
+    vec4 specular_shininess; // RGB цвет блика + shininess
+} modelData;
+ 
 void main() {
-    vec4 p = transform.model * vec4(inPosition, 1.0);
+    vec4 p = modelData.model * vec4(inPosition, 1.0);
 
-    mat3 normalMatrix = transpose(inverse(mat3(transform.model)));
+    fragWorldPosition = p.xyz;
+
+
+    mat3 normalMatrix = transpose(inverse(mat3(modelData.model)));
     fragNormal = normalMatrix * inNormal;
 
-    fragColor = inColor * transform.color.rgb;
-
-    gl_Position = transform.projection * transform.view * p;
+    gl_Position = scene.view_projection * p;
 } 
