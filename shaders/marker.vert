@@ -7,7 +7,7 @@ layout(std140, set = 0, binding = 0) uniform Scene {
     mat4 view_projection;
 } scene;
 
-layout(push_constant) uniform MarkerData {
+layout(std140, set = 1, binding = 0) uniform MarkerData {
     mat4 model;
     vec4 color;
 } marker;

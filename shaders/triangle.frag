@@ -2,6 +2,7 @@
 
 layout(location = 0) in vec3 fragNormal;
 layout(location = 1) in vec3 fragWorldPosition;
+layout(location = 2) in vec2 fragUV;
 
 layout(location = 0) out vec4 outColor;
 
@@ -40,6 +41,17 @@ layout(std430, set = 0, binding = 2) readonly buffer SpotLights {
     SpotLight spot_lights[];
 } spotLights;
 
+layout(set = 1, binding = 1) uniform sampler2D albedoTexture;
+layout(set = 1, binding = 2) uniform sampler2D specularTexture;
+layout(set = 1, binding = 3) uniform sampler2D emissiveTexture;
+
+layout(std430, push_constant) uniform TextureEffect {
+    uint effect_enabled;
+    float time;
+    float speed;
+    float strength;
+} texturePC;
+
 void main() {
     vec3 V = normalize(
         scene.camera_position.xyz - fragWorldPosition
@@ -56,7 +68,10 @@ void main() {
     float diffuse = max(dot(normal, lightDirection), 0.0);
 
     float shininess = modelData.specular_shininess.w;
-    vec3 specularColor = modelData.specular_shininess.rgb;
+    // vec3 specularColor = modelData.specular_shininess.rgb;
+    vec3 specularColor =
+        modelData.specular_shininess.rgb
+        * texture(specularTexture, fragUV).rgb;
 
     float specular = 0.0;
     vec3 halfway = lightDirection + V;
@@ -66,7 +81,24 @@ void main() {
         specular = pow(max(dot(normal, H), 0.0), shininess);
     }
 
-    vec3 albedo = modelData.color.rgb;
+    // vec3 albedo = modelData.color.rgb;
+    vec3 albedo = texture(albedoTexture, fragUV).rgb;
+
+    if (texturePC.effect_enabled != 0u) {
+        // Здесь вычисляем изменённое альбедо.
+        float t = texturePC.time * texturePC.speed;
+        vec2 uvA = fragUV + vec2(0.03 * t, 0.0);
+        vec2 uvB = fragUV * 1.5 + vec2(-0.02 * t, 0.01 * t);
+
+        vec3 a = texture(albedoTexture, uvA).rgb;
+        vec3 b = texture(albedoTexture, uvB).rgb;
+        vec3 tint = vec3(0.75) + 0.25 * sin(vec3(t) + vec3(0.0, 2.0, 4.0));
+
+        vec3 effectColor = mix(a, b, 0.5) * tint;
+        albedo = mix(albedo, effectColor, texturePC.strength);
+    }
+
+
     vec3 ambientLight = 
         scene.ambient.rgb * scene.ambient.w;
     
@@ -91,7 +123,7 @@ void main() {
         if (pointDiffuse <= 0.0) continue;
 
         float pointSpecular = 0.0;
-        vec3 halfway = L + V;   
+        vec3 halfway = L + V;
 
         if (dot(halfway, halfway) > 0.000001) {
             vec3 H = normalize(halfway);
@@ -147,5 +179,8 @@ void main() {
 
         color += lightPower * (albedo * pointDiffuse + specularColor * pointSpecular);
     }
+
+    color += texture(emissiveTexture, fragUV).rgb;
+    
     outColor = vec4(color, 1.0);
 }
