@@ -106,6 +106,8 @@ target_sources(${PROJECT_NAME} PRIVATE
 	source/scene/camera.cpp
 	source/scene/scene.hpp
 	source/scene/scene.cpp
+	source/ui/scene_ui.hpp
+	source/ui/scene_ui.cpp
 )
 
 # Compile shaders
