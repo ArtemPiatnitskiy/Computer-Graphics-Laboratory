@@ -1,5 +1,6 @@
 #include "application.hpp"
 #include "graphics_internal.hpp"
+#include "scene/scene.hpp"
 #include "scene/camera.hpp"
 #include "render/mesh_gpu.hpp"
 #include <optional>
@@ -41,7 +42,8 @@
 namespace application {
 
 	namespace {
-		constexpr uint32_t OBJECTS_COUNT = 2;
+		Scene scene;
+		constexpr uint32_t OBJECTS_COUNT = Scene::object_count;
 		constexpr uint32_t SCENE_COUNT = 1;
 		constexpr uint32_t MATERIALS_COUNT = 2;
 
@@ -65,18 +67,12 @@ namespace application {
 		VkDeviceSize model_uniform_stride = 0;
 		size_t model_uniform_capacity = OBJECTS_COUNT;
 
-		Camera camera;
 		float camera_speed = 2.0f;
 		bool mouse_look_enabled = false;
 
 		float mouse_sensitivity = 0.1f; // градусов на единицу смещения мыши
 
-		glm::vec3 ambient_color{1.0f};
-		float ambient_intensity = 0.2f;
 
-		glm::vec3 light_direction{-0.5f, 0.8f, -1.0f};
-		glm::vec3 light_color{1.0f};
-		float light_intensity = 0.8f;
 
 
 
@@ -107,25 +103,11 @@ namespace application {
 		// 	alignas(16) glm::vec4 color;
 		// };
 
-		bool show_light_markers = true;
 
 		// static_assert(sizeof(MarkerPushConstants) == 80);
 
-		struct ObjectState {
-			glm::vec3 position{0.0f};
-			float rotation_x_degrees = 0.0f;
-			float rotation_y_degrees = 0.0f;
-			glm::vec3 scale{1.0f};
-			glm::vec3 color{1.0f};
-			glm::vec3 specular_color{1.0f};
-			float shininess = 128.0f;
-			int material_index = 0;
-			bool texture_effect_enabled = false;
-			float texture_effect_speed = 1.0f;
-			float texture_effect_strength = 0.5f;
-		};
 
-		std::array<ObjectState, OBJECTS_COUNT> object_states{};
+
 		int selected_object = 0;
 
 		struct UniformResources {
@@ -146,36 +128,13 @@ namespace application {
 
 		static_assert(sizeof(TexturePushConstants) == 16);
 
-		struct PointLight {
-			alignas(16) glm::vec4 position{0.0f, 2.0f, 2.0f, 1.0f};
-			alignas(16) glm::vec4 color_intensity{1.0f, 1.0f, 1.0f, 4.0f}; // RGB + intensity
-		};
 
-		std::vector<PointLight> point_lights{PointLight{}};
+
 		size_t point_light_capacity = 1;
 		int selected_point_light = 0;
 
-		struct SpotLight {
-			alignas(16) glm::vec4 position{
-				0.0f, 2.0f, 2.0f, 1.0f
-			};
 
-			alignas(16) glm::vec4 direction_inner_cos{
-				0.0f, -1.0f, -1.0f,
-				glm::cos(glm::radians(20.0f))
-			};
 
-			alignas(16) glm::vec4 color_intensity{
-				1.0f, 1.0f, 1.0f, 4.0f
-			};
-
-			alignas(16) glm::vec4 outer_cos{
-				glm::cos(glm::radians(30.0f)),
-				0.0f, 0.0f, 0.0f
-			};
-		};
-
-		std::vector<SpotLight> spot_lights{SpotLight{}};
 		size_t spotlight_capacity = 1;
 		int selected_spot_light = 0;
 
@@ -196,15 +155,9 @@ namespace application {
 		std::array<MaterialResources, MATERIALS_COUNT> materials{};
 		TextureResources black_texture{};
 
-		bool is_animate = false;
 
-		int texture_filter = 1;       // 0 — nearest, 1 — linear
-		int texture_address_mode = 0; // 0 — repeat, 1 — mirror, 2 — clamp
 		bool samplers_dirty = false;
 
-		double animation_phase = 0.0; // Фаза анимации в радианах
-		float animation_speed = 1.0f; // радиан фазы в секунду
-		float trajectory_size = 0.6f;
 
 
 
@@ -843,9 +796,9 @@ namespace application {
 	}
 
 	void ensurePointLightCapacity() {
-		if (point_lights.size() <= point_light_capacity) return;
+		if (scene.point_lights.size() <= point_light_capacity) return;
 
-		size_t new_capacity = point_lights.size() * 2;
+		size_t new_capacity = scene.point_lights.size() * 2;
 
 		VkDeviceSize new_bytes = sizeof(PointLight) * new_capacity;
 
@@ -877,9 +830,9 @@ namespace application {
 	}
 
 	void ensureSpotLightCapacity() {
-		if (spot_lights.size() <= spotlight_capacity) return;
+		if (scene.spot_lights.size() <= spotlight_capacity) return;
 
-		size_t new_capacity = spot_lights.size() * 2;
+		size_t new_capacity = scene.spot_lights.size() * 2;
 
 		VkDeviceSize new_bytes = sizeof(SpotLight) * new_capacity;
 
@@ -912,7 +865,7 @@ namespace application {
 
 	void ensureModelUniformCapacity() {
 		const size_t required_count =
-			OBJECTS_COUNT + point_lights.size() + 2 * spot_lights.size();
+			OBJECTS_COUNT + scene.point_lights.size() + 2 * scene.spot_lights.size();
 
 		if (required_count <= model_uniform_capacity) return;
 
@@ -1218,16 +1171,7 @@ namespace application {
 
 
 
-	glm::vec3 makeAnimationOffset(float phase, float size) {
-		const float envelope = 0.5f * (1.0f - glm::cos(phase));
-    	const float max_amplitude = 0.6f * size;
-		auto animation_offset = glm::vec3(
-			size * glm::sin(phase),
-			max_amplitude * envelope * glm::sin(4.0f * phase),
-			0.15f * size * glm::sin(2.0f * phase)
-    	);
-		return animation_offset;
-	}
+
 
 	glm::mat4 makeModelMatrix(const ObjectState& state) {
 
@@ -1256,28 +1200,7 @@ namespace application {
 		return transformation * rotation_x * rotation_y * scaling;
 	}
 
-	void animateFigure(double time, ObjectState& state) {
-		static double previous_time = time;
-		auto& object_position = state.position;
-		auto& rotation_x_degrees = state.rotation_x_degrees;
 
-		const double delta_time = time - previous_time;
-		previous_time = time;
-
-		if (is_animate) {
-			const float previous_phase = static_cast<float>(animation_phase);
-			const double phase_step = animation_speed * delta_time;
-			animation_phase += phase_step;
-			const float phase = static_cast<float>(animation_phase);
-
-			// Прибавляем только перемещение за этот кадр.
-			object_position += makeAnimationOffset(phase, trajectory_size)
-			                 - makeAnimationOffset(previous_phase, trajectory_size);
-			rotation_x_degrees += glm::degrees(0.5f * static_cast<float>(phase_step));
-			// Один оборот не меняет ориентацию; сохраняем угол в диапазоне ползунка.
-			rotation_x_degrees = std::remainder(rotation_x_degrees, 360.0f);
-		}
-	}
 
 	void drawLightMarker(
 		VkCommandBuffer command_buffer,
@@ -1316,7 +1239,7 @@ namespace application {
 	}
 
 	void drawLightMarkers(VkCommandBuffer command_buffer) {
-		if (!show_light_markers) return;
+		if (!scene.settings.show_light_markers) return;
 		vkCmdBindPipeline(
 			command_buffer,
 			VK_PIPELINE_BIND_POINT_GRAPHICS,
@@ -1346,15 +1269,15 @@ namespace application {
 			0, nullptr
 		);
 
-		for (size_t i = 0; i < point_lights.size(); ++i) {
+		for (size_t i = 0; i < scene.point_lights.size(); ++i) {
 			drawLightMarker(
 				command_buffer, OBJECTS_COUNT + i
 			);
 		}
 
-		for (size_t i = 0; i < spot_lights.size(); ++i) {
+		for (size_t i = 0; i < scene.spot_lights.size(); ++i) {
 			drawLightMarker(
-				command_buffer, OBJECTS_COUNT + point_lights.size() + i
+				command_buffer, OBJECTS_COUNT + scene.point_lights.size() + i
 			);
 		}
 	}
@@ -1396,8 +1319,8 @@ namespace application {
 	}
 
 	void updateMarkerUniforms(){
-		for (size_t i = 0; i < point_lights.size(); ++i) {
-			const auto& light = point_lights[i];
+		for (size_t i = 0; i < scene.point_lights.size(); ++i) {
+			const auto& light = scene.point_lights[i];
 
 			const ModelUniforms data = {
 				.model =
@@ -1415,8 +1338,8 @@ namespace application {
 			);
 		}
 
-		for (size_t i = 0; i < spot_lights.size(); ++i) {
-			const auto& light = spot_lights[i];
+		for (size_t i = 0; i < scene.spot_lights.size(); ++i) {
+			const auto& light = scene.spot_lights[i];
 
 			const ModelUniforms data = {
 				.model =
@@ -1426,7 +1349,7 @@ namespace application {
 				.specular_shininess = glm::vec4(0.0f)
 			};
 
-			const size_t uniform_index = OBJECTS_COUNT + point_lights.size() + i;
+			const size_t uniform_index = OBJECTS_COUNT + scene.point_lights.size() + i;
 
 			updateUniformBuffer(
 				&data, sizeof(data), model_resources,
@@ -1434,8 +1357,8 @@ namespace application {
 			);
 		}
 
-		for (size_t i = 0; i < spot_lights.size(); ++i) {
-			const auto& light = spot_lights[i];
+		for (size_t i = 0; i < scene.spot_lights.size(); ++i) {
+			const auto& light = scene.spot_lights[i];
 
 			const glm::vec3 direction = glm::vec3(light.direction_inner_cos);
 			if (glm::dot(direction, direction) < 0.000001f) continue;
@@ -1446,7 +1369,7 @@ namespace application {
 				.specular_shininess = glm::vec4(0.0f)
 			};
 
-			const size_t uniform_index = OBJECTS_COUNT + point_lights.size() + spot_lights.size() + i;
+			const size_t uniform_index = OBJECTS_COUNT + scene.point_lights.size() + scene.spot_lights.size() + i;
 
 			updateUniformBuffer(
 				&data, sizeof(data), model_resources,
@@ -1456,7 +1379,7 @@ namespace application {
 	}
 
 	void drawSpotLightCones(VkCommandBuffer command_buffer) {
-		if (!show_light_markers) return;
+		if (!scene.settings.show_light_markers) return;
 
 		vkCmdBindPipeline(
 			command_buffer,
@@ -1487,13 +1410,13 @@ namespace application {
 			0, nullptr
 		);
 
-		for (size_t i = 0; i < spot_lights.size(); ++i) {
-			const auto& light = spot_lights[i];
+		for (size_t i = 0; i < scene.spot_lights.size(); ++i) {
+			const auto& light = scene.spot_lights[i];
 			const glm::vec3 direction =
 				glm::vec3(light.direction_inner_cos);
 
 			if (glm::dot(direction, direction) < 0.000001f) continue;
-			const size_t uniform_index = OBJECTS_COUNT + point_lights.size() + spot_lights.size() + i;
+			const size_t uniform_index = OBJECTS_COUNT + scene.point_lights.size() + scene.spot_lights.size() + i;
 
 			const uint32_t dynamic_offset =
 				static_cast<uint32_t>(uniform_index * model_uniform_stride);
@@ -1584,10 +1507,9 @@ bool initialize() {
 	std::cout << "Indices: " << tour.indices.size() << std::endl;
 	std::cout << "Index Count: " << torus_mesh.value().indexCount() << std::endl;
 
-	object_states[1].position = glm::vec3(1.6f, 0.0f, 0.0f);
-	object_states[1].rotation_x_degrees = 0.0f;
-	object_states[1].scale = glm::vec3(0.45f);
-	object_states[1].color = glm::vec3(0.5f, 0.8f, 1.0f);
+
+
+
 
 	const VkDescriptorSetLayoutBinding uniform_binding = {
 		.binding = 0, // шейдер будет обращаться к записи 0
@@ -1679,13 +1601,13 @@ bool initialize() {
 
 	writeModelUniformDescriptors();
 
-	point_light_capacity = point_lights.empty() ? 1 : point_lights.size();
+	point_light_capacity = scene.point_lights.empty() ? 1 : scene.point_lights.size();
 
 	const VkDeviceSize point_light_bytes = sizeof(PointLight) * point_light_capacity;
 	createPointLightBuffer(point_light_bytes);
 	writePointLightDescriptor(point_light_bytes);
 
-	spotlight_capacity = spot_lights.empty() ? 1 : spot_lights.size();
+	spotlight_capacity = scene.spot_lights.empty() ? 1 : scene.spot_lights.size();
 	const VkDeviceSize spot_light_bytes = sizeof(SpotLight) * spotlight_capacity;
 
 	createSpotLightBuffer(spot_light_bytes);
@@ -1753,59 +1675,59 @@ void shutdown() {
 namespace {
 
 	void drawCameraControls() {
-		ImGui::RadioButton("Perspective", &camera.projection_mode, 1);
+		ImGui::RadioButton("Perspective", &scene.camera.projection_mode, 1);
 		ImGui::SameLine();
-		ImGui::RadioButton("Orthographic", &camera.projection_mode, 2);
+		ImGui::RadioButton("Orthographic", &scene.camera.projection_mode, 2);
 		ImGui::SliderFloat(
-			"Camera FOV", &camera.camera_fov_degrees,
+			"Camera FOV", &scene.camera.camera_fov_degrees,
 			1.0f, 179.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp
 		);
-		ImGui::DragFloat3("Camera Position", glm::value_ptr(camera.position), 0.05f);
-		ImGui::DragFloat("Camera Yaw", &camera.forward_angles.x, 0.5f);
+		ImGui::DragFloat3("Camera Position", glm::value_ptr(scene.camera.position), 0.05f);
+		ImGui::DragFloat("Camera Yaw", &scene.camera.forward_angles.x, 0.5f);
 		ImGui::SliderFloat(
-			"Camera Pitch", &camera.forward_angles.y,
+			"Camera Pitch", &scene.camera.forward_angles.y,
 			-89.0f, 89.0f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp
 		);
 	}
 
 	void drawAmbientControls() {
-		ImGui::ColorEdit3("Ambient Color", glm::value_ptr(ambient_color));
+		ImGui::ColorEdit3("Ambient Color", glm::value_ptr(scene.ambient_light.color));
 		ImGui::SliderFloat(
-			"Ambient Intensity", &ambient_intensity,
+			"Ambient Intensity", &scene.ambient_light.intensity,
 			0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp
 		);
 	}
 
 	void drawDirectionalLightControls() {
-		ImGui::ColorEdit3("Light Color", glm::value_ptr(light_color));
+		ImGui::ColorEdit3("Light Color", glm::value_ptr(scene.directional_light.color));
 		ImGui::SliderFloat(
-			"Light Intensity", &light_intensity,
+			"Light Intensity", &scene.directional_light.intensity,
 			0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp
 		);
 		ImGui::SliderFloat3(
-			"Light Direction", glm::value_ptr(light_direction), -1.0f, 1.0f
+			"Light Direction", glm::value_ptr(scene.directional_light.direction), -1.0f, 1.0f
 		);
 	}
 
 	void drawPointLightControls() {
 		if (ImGui::Button("Add Point Light")) {
-			point_lights.emplace_back();
-			selected_point_light = static_cast<int>(point_lights.size()) - 1;
+			scene.point_lights.emplace_back();
+			selected_point_light = static_cast<int>(scene.point_lights.size()) - 1;
 		}
-		if (point_lights.empty()) return;
+		if (scene.point_lights.empty()) return;
 
 		ImGui::SliderInt(
 			"Selected Point Light", &selected_point_light,
-			0, static_cast<int>(point_lights.size()) - 1,
+			0, static_cast<int>(scene.point_lights.size()) - 1,
 			"%d", ImGuiSliderFlags_AlwaysClamp
 		);
 		if (ImGui::Button("Remove Point Light")) {
-			point_lights.erase(point_lights.begin() + selected_point_light);
+			scene.point_lights.erase(scene.point_lights.begin() + selected_point_light);
 			if (selected_point_light > 0) --selected_point_light;
 		}
-		if (point_lights.empty()) return;
+		if (scene.point_lights.empty()) return;
 
-		auto& light = point_lights[selected_point_light];
+		auto& light = scene.point_lights[selected_point_light];
 		ImGui::DragFloat3("Point Position", glm::value_ptr(light.position), 0.05f);
 		ImGui::ColorEdit3("Point Color", glm::value_ptr(light.color_intensity));
 		ImGui::SliderFloat(
@@ -1838,23 +1760,23 @@ namespace {
 
 	void drawSpotLightControls() {
 		if (ImGui::Button("Add Spot Light")) {
-			spot_lights.emplace_back();
-			selected_spot_light = static_cast<int>(spot_lights.size()) - 1;
+			scene.spot_lights.emplace_back();
+			selected_spot_light = static_cast<int>(scene.spot_lights.size()) - 1;
 		}
-		if (spot_lights.empty()) return;
+		if (scene.spot_lights.empty()) return;
 
 		ImGui::SliderInt(
 			"Selected Spot Light", &selected_spot_light,
-			0, static_cast<int>(spot_lights.size()) - 1,
+			0, static_cast<int>(scene.spot_lights.size()) - 1,
 			"%d", ImGuiSliderFlags_AlwaysClamp
 		);
 		if (ImGui::Button("Remove Spot Light")) {
-			spot_lights.erase(spot_lights.begin() + selected_spot_light);
+			scene.spot_lights.erase(scene.spot_lights.begin() + selected_spot_light);
 			if (selected_spot_light > 0) --selected_spot_light;
 		}
-		if (spot_lights.empty()) return;
+		if (scene.spot_lights.empty()) return;
 
-		auto& light = spot_lights[selected_spot_light];
+		auto& light = scene.spot_lights[selected_spot_light];
 		ImGui::DragFloat3("Spot Position", glm::value_ptr(light.position), 0.05f);
 		ImGui::ColorEdit3("Spot Color", glm::value_ptr(light.color_intensity));
 		ImGui::SliderFloat(
@@ -1874,14 +1796,14 @@ namespace {
 			const char* filter_names[] = {"Nearest", "Linear"};
 			const char* address_names[] = {"Repeat", "Mirrored repeat", "Clamp to edge"};
 
-			if (ImGui::Combo("Texture filter", &texture_filter, filter_names, 2)) {
+			if (ImGui::Combo("Texture filter", &scene.settings.texture_filter, filter_names, 2)) {
 				samplers_dirty = true;
 			}
 
-			if (ImGui::Combo("Texture addressing", &texture_address_mode, address_names, 3)) {
+			if (ImGui::Combo("Texture addressing", &scene.settings.texture_address_mode, address_names, 3)) {
 				samplers_dirty = true;
 			}
-			ImGui::Checkbox("Show Light Markers", &show_light_markers);
+			ImGui::Checkbox("Show Light Markers", &scene.settings.show_light_markers);
 			if (ImGui::CollapsingHeader("Camera", ImGuiTreeNodeFlags_DefaultOpen)) {
 				drawCameraControls();
 			}
@@ -1935,13 +1857,13 @@ namespace {
 	}
 
 	void drawAnimationControls() {
-		ImGui::Checkbox("Animate", &is_animate);
+		ImGui::Checkbox("Animate", &scene.animation.enabled);
 		ImGui::SliderFloat(
-			"Animation Speed", &animation_speed,
+			"Animation Speed", &scene.animation.speed,
 			0.1f, 3.0f, "%.2f rad/s", ImGuiSliderFlags_AlwaysClamp
 		);
 		ImGui::SliderFloat(
-			"Trajectory Size", &trajectory_size,
+			"Trajectory Size", &scene.animation.trajectory_size,
 			0.1f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp
 		);
 	}
@@ -1960,8 +1882,8 @@ namespace {
 		}
 
 		// Анимация выбранного объекта продолжается и при свёрнутом окне.
-		auto& object = object_states[selected_object];
-		animateFigure(time, object);
+		auto& object = scene.object_states[selected_object];
+		scene.animateFigure(time, object);
 		if (expanded) {
 			if (ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
 				drawObjectTransformControls(object);
@@ -1988,9 +1910,9 @@ namespace {
 			);
 		}
 		if (mouse_look_enabled && !mouse_look_just_enabled) {
-			camera.forward_angles.x += io.MouseDelta.x * mouse_sensitivity;
-			camera.forward_angles.y -= io.MouseDelta.y * mouse_sensitivity;
-			camera.forward_angles.y = glm::clamp(camera.forward_angles.y, -89.0f, 89.0f);
+			scene.camera.forward_angles.x += io.MouseDelta.x * mouse_sensitivity;
+			scene.camera.forward_angles.y -= io.MouseDelta.y * mouse_sensitivity;
+			scene.camera.forward_angles.y = glm::clamp(scene.camera.forward_angles.y, -89.0f, 89.0f);
 		}
 	}
 
@@ -1999,7 +1921,7 @@ namespace {
 		const auto& io = ImGui::GetIO();
 
 		if (io.WantCaptureKeyboard) return;
-		const auto& forward = camera.forward;
+		const auto& forward = scene.camera.forward;
 		const glm::vec3 world_up{0.0f, 1.0f, 0.0f};
 		const glm::vec3 camera_right = glm::normalize(glm::cross(forward, world_up));
 		glm::vec3 movement{0.0f};
@@ -2010,7 +1932,7 @@ namespace {
 		if (ImGui::IsKeyDown(ImGuiKey_Space)) movement.y += 1.0f;
 		if (ImGui::IsKeyDown(ImGuiKey_LeftShift)) movement.y -= 1.0f;
 		if (glm::dot(movement, movement) > 0.0f) {
-			camera.position += glm::normalize(movement) * camera_speed * io.DeltaTime;
+			scene.camera.position += glm::normalize(movement) * camera_speed * io.DeltaTime;
 		}
 	}
 
@@ -2020,7 +1942,7 @@ void update(double time, GLFWwindow* window) {
 	updateMouseLook(window);
 	drawSceneWindow();
 	drawObjectsWindow(time);
-	camera.updateForwardDirection();
+	scene.camera.updateForwardDirection();
 	updateCameraMovement();
 }
 
@@ -2045,8 +1967,8 @@ void render(const graphics::internal::FrameData& fd) {
 			VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
 		};
 
-		const VkFilter filter = filters[texture_filter];
-		const VkSamplerAddressMode address_mode = address_modes[texture_address_mode];
+		const VkFilter filter = filters[scene.settings.texture_filter];
+		const VkSamplerAddressMode address_mode = address_modes[scene.settings.texture_address_mode];
 
 		// prepare() дождался предыдущего кадра; старые команды уже сброшены.
 		for (auto& material : materials) {
@@ -2106,25 +2028,25 @@ void render(const graphics::internal::FrameData& fd) {
 		static_cast<float>(context.swapchain_extent.height);
 
 	const SceneUniforms scene_uniforms = {
-		.view_projection = camera.makeProjectionMatrix(aspect) * camera.makeViewMatrix(),
-		.camera_position = glm::vec4(camera.position, 1.0f),
-		.ambient = glm::vec4(ambient_color, ambient_intensity),
-		.light_direction = glm::vec4(light_direction, 0.0f),
-		.light_color_intensity = glm::vec4(light_color, light_intensity),
+		.view_projection = scene.camera.makeProjectionMatrix(aspect) * scene.camera.makeViewMatrix(),
+		.camera_position = glm::vec4(scene.camera.position, 1.0f),
+		.ambient = glm::vec4(scene.ambient_light.color, scene.ambient_light.intensity),
+		.light_direction = glm::vec4(scene.directional_light.direction, 0.0f),
+		.light_color_intensity = glm::vec4(scene.directional_light.color, scene.directional_light.intensity),
 		.light_counts = glm::uvec4(
-			static_cast<uint32_t>(point_lights.size()),
-			static_cast<uint32_t>(spot_lights.size()),
+			static_cast<uint32_t>(scene.point_lights.size()),
+			static_cast<uint32_t>(scene.spot_lights.size()),
 			0u,
 			0u
 		)
 	};
 
-	if (!point_lights.empty()) {
-		const VkDeviceSize light_bytes = sizeof(PointLight) * point_lights.size();
+	if (!scene.point_lights.empty()) {
+		const VkDeviceSize light_bytes = sizeof(PointLight) * scene.point_lights.size();
 
 		if (vmaCopyMemoryToAllocation(
 			context.allocator,
-			point_lights.data(),
+			scene.point_lights.data(),
 			point_light_allocation,
 			0,
 			light_bytes
@@ -2133,12 +2055,12 @@ void render(const graphics::internal::FrameData& fd) {
 		}
 	}
 
-	if (!spot_lights.empty()) {
-		const VkDeviceSize light_bytes = sizeof(SpotLight) * spot_lights.size();
+	if (!scene.spot_lights.empty()) {
+		const VkDeviceSize light_bytes = sizeof(SpotLight) * scene.spot_lights.size();
 
 		if (vmaCopyMemoryToAllocation(
 			context.allocator,
-			spot_lights.data(),
+			scene.spot_lights.data(),
 			spot_light_allocation,
 			0,
 			light_bytes
@@ -2150,7 +2072,7 @@ void render(const graphics::internal::FrameData& fd) {
 	updateUniformBuffer(&scene_uniforms, sizeof(SceneUniforms), scene_resources);
 
 	for (uint32_t i = 0; i < OBJECTS_COUNT; ++i) {
-		const auto& state = object_states[i];
+		const auto& state = scene.object_states[i];
 
 		const ModelUniforms model_data = {
 			.model = makeModelMatrix(state),
@@ -2201,13 +2123,13 @@ void render(const graphics::internal::FrameData& fd) {
 		const uint32_t dynamic_offset = static_cast<uint32_t>(i * model_uniform_stride);
 
 		const VkDescriptorSet material_set =
-			materials[object_states[i].material_index].descriptor_set;
+			materials[scene.object_states[i].material_index].descriptor_set;
 
 		const TexturePushConstants data = {
-			.effect_enabled = object_states[i].texture_effect_enabled ? 1u : 0u,
+			.effect_enabled = scene.object_states[i].texture_effect_enabled ? 1u : 0u,
 			.time = time_seconds,
-			.speed = object_states[i].texture_effect_speed,
-			.strength = object_states[i].texture_effect_strength
+			.speed = scene.object_states[i].texture_effect_speed,
+			.strength = scene.object_states[i].texture_effect_strength
 		};
 
 		vkCmdPushConstants(
