@@ -1,32 +1,18 @@
 #include "application.hpp"
-#include "render/renderer.hpp"
-#include "scene/scene.hpp"
-#include "ui/scene_ui.hpp"
-#include <exception>
-#include <iostream>
-#include <optional>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
+
 namespace application {
-namespace {
-Scene scene;
-SceneUI scene_ui(scene);
-std::optional<Renderer> renderer;
-}
-bool initialize() {
-    try {
-        renderer.emplace(graphics::internal::context, scene);
-        return true;
-    } catch (const std::exception& error) {
-        std::cerr << "Failed to initialize renderer: " << error.what() << '\n';
-        return false;
+
+Application::Application(const graphics::internal::Context& context)
+    : scene_ui_(scene_), renderer_(context, scene_) {}
+
+void Application::update(double time, GLFWwindow* window) {
+    if (scene_ui_.updateUI(time, window)) {
+        renderer_.requestSamplerUpdate();
     }
 }
-void shutdown() { renderer.reset(); }
-void update(double time, GLFWwindow* window) {
-    if (scene_ui.updateUI(time, window)) renderer->requestSamplerUpdate();
+
+void Application::render(const graphics::internal::FrameData& fd, float time_seconds) {
+    renderer_.render(fd, time_seconds);
 }
-void render(const graphics::internal::FrameData& fd) {
-    renderer->render(fd, static_cast<float>(glfwGetTime()));
-}
-}
+
+} // namespace application
