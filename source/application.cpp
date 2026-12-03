@@ -1,5 +1,6 @@
 #include "application.hpp"
 #include "graphics_internal.hpp"
+#include "scene/mesh_data.hpp"
 #include <cstdint>
 #include <exception>
 #include <glm/glm.hpp>
@@ -77,16 +78,8 @@ namespace application {
 		glm::vec3 light_color{1.0f};
 		float light_intensity = 0.8f;
 
-		struct Vertex {
-			float x, y, z, nx, ny, nz;
-			float red, green, blue;
-			float tex_u = 0.0f;
-			float tex_v = 0.0f;
-		};
-		struct Mesh {
-			std::vector<Vertex> vertices;
-			std::vector<uint32_t> indices;
-		};
+
+
 
 		struct MeshResources {
 			VkBuffer vertex_buffer = VK_NULL_HANDLE;
@@ -223,134 +216,11 @@ namespace application {
 
 		int projection_mod = 1; // 1 - перспективная; 2 - ортографическая
 
-	Mesh makeTorus(float R, float r, uint32_t rings, uint32_t sides) {
-		Mesh mesh;
-		for (uint32_t ring = 0; ring <= rings; ++ring) {
-			float u = 2.0f * std::numbers::pi_v<float> * ring / rings;
-			for (uint32_t side = 0; side <= sides; ++side) {
-				float v = 2.0f * std::numbers::pi_v<float> * side / sides;
 
-				float x = (R + r * std::cos(v)) * std::cos(u);
-				float y = (R + r * std::cos(v)) * std::sin(u);
-				float z = r * std::sin(v);
 
-				float nx = std::cos(v) * std::cos(u);
-				float ny = std::cos(v) * std::sin(u);
-				float nz = std::sin(v);
 
-				const float red   = 0.5f * (x / (R + r) + 1.0f);
-				const float green = 0.5f * (y / (R + r) + 1.0f);
-				const float blue  = 0.5f * (z / r + 1.0f);
 
-				const float tex_u = static_cast<float>(ring) / rings;
-				const float tex_v = static_cast<float>(side) / sides;
 
-				mesh.vertices.push_back(
-					{
-					x, y, z,
-					nx, ny, nz,
-					red, green, blue,
-					tex_u, tex_v
-					}
-				);
-
-			}
-		}
-
-		for (uint32_t ring = 0; ring < rings; ++ring) {
-			for (uint32_t side = 0; side < sides; ++side) {
-				const uint32_t row_stride = sides + 1;
-
-				const uint32_t a = ring * row_stride + side;
-				const uint32_t b = (ring + 1) * row_stride + side;
-				const uint32_t c = a + 1;
-				const uint32_t d = b + 1;
-
-				mesh.indices.insert(mesh.indices.end(), { a, c, b, c, d, b });
-			}
-		}
-
-		return mesh;
-	}
-
-	Mesh makeSphere(uint32_t stacks, uint32_t slices) {
-		Mesh mesh;
-		for (uint32_t row = 0; row <= stacks; ++row) {
-			 const float phi =
-			 	std::numbers::pi_v<float> * row / stacks;
-			
-			for (uint32_t column = 0; column <= slices; ++column) {
-				const float theta =
-					2.0f * std::numbers::pi_v<float> * column / slices;
-				
-				const glm::vec3 n{
-					std::sin(phi) * std::cos(theta),
-					std::cos(phi),
-					std::sin(phi) * std::sin(theta)
-				};
-
-				mesh.vertices.push_back(
-					{
-						n.x, n.y, n.z,
-						n.x, n.y, n.z,
-						1.0f, 1.0f, 1.0f
-					}
-				);
-			}
-		}
-
-		const uint32_t row_width = slices + 1;
-
-		for (uint32_t row = 0; row < stacks; ++row) {
-			for (uint32_t column = 0; column < slices; ++column) {
-				const uint32_t a = row * row_width + column;
-				const uint32_t b = a + row_width;
-				const uint32_t c = a + 1;
-				const uint32_t d = b + 1;
-
-				if (row != 0) {
-					mesh.indices.insert(mesh.indices.end(), {a, c, b});
-				}
-				if (row + 1 != stacks) {
-					mesh.indices.insert(mesh.indices.end(), {c, d, b});
-				}
-			}
-		}
-		return mesh;
-	}
-
-	Mesh makeConeLines(uint32_t segments) {
-		Mesh mesh;
-
-		mesh.vertices.push_back({
-			0.0f, 0.0f, 0.0f,
-			0.0f, 0.0f, 0.0f,
-			1.0f, 1.0f, 1.0f
-		});
-
-		for (uint32_t i = 0; i < segments; ++i) {
-			const float angle =
-				2.0f * std::numbers::pi_v<float> * i / segments;
-
-			mesh.vertices.push_back({
-				std::cos(angle), std::sin(angle), 1.0f,
-				0.0f, 0.0f, 0.0f,
-				1.0f, 1.0f, 1.0f
-			});
-		}
-
-		for (uint32_t i = 0; i < segments; ++i) {
-			const uint32_t a = 1 + i;
-			const uint32_t b = 1 + (i + 1) % segments;
-
-			mesh.indices.insert(mesh.indices.end(), {
-				a, b,
-				0, a
-			});
-		}
-
-		return mesh;
-	}
 
 	std::vector<uint32_t> readShaderFile(const std::string& path) {
 		std::ifstream file(path, std::ios::binary | std::ios::ate);
@@ -362,7 +232,7 @@ namespace application {
 		if (size <= 0 || size % sizeof(uint32_t) != 0) {
 			throw std::runtime_error("Shader file size is not a multiple of 4 bytes: " + path);
 		}
-		
+
 		std::vector<uint32_t> buffer(size / sizeof(uint32_t));
 
 		file.seekg(0);
@@ -1437,7 +1307,7 @@ namespace application {
 	}
 
 	VkPipelineLayout createPipelineLayout() {
-		
+
 		VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
 
 		const VkDescriptorSetLayout layouts[] = {
@@ -1582,7 +1452,7 @@ namespace application {
 	VkPipelineColorBlendAttachmentState makeColorBlendAttachmentState() {
 		const VkPipelineColorBlendAttachmentState color_attachment = {
 			.blendEnable = VK_FALSE,
-			.colorWriteMask = 
+			.colorWriteMask =
 							VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
 							VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
 		};
@@ -1631,7 +1501,7 @@ namespace application {
 				.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
 				.vertexBindingDescriptionCount = 1,
 				.pVertexBindingDescriptions = &binding,
-				.vertexAttributeDescriptionCount = 
+				.vertexAttributeDescriptionCount =
 					position_only ? 1u : static_cast<uint32_t>(attributes.size()),
 				.pVertexAttributeDescriptions = attributes.data(),
 			};
@@ -2140,7 +2010,7 @@ bool initialize() {
 		uniform_binding,
 		point_light_storage_binding,
 		spotlight_storage_binding
-	};	
+	};
 
 
 	scene_set_layout = createDescriptorSetLayout(
@@ -2628,7 +2498,7 @@ void render(const graphics::internal::FrameData& fd) {
 
 	const VkDeviceSize offset = 0;
 
-	const float aspect = 
+	const float aspect =
 		static_cast<float>(context.swapchain_extent.width) /
 		static_cast<float>(context.swapchain_extent.height);
 
@@ -2682,7 +2552,7 @@ void render(const graphics::internal::FrameData& fd) {
 		const ModelUniforms model_data = {
 			.model = makeModelMatrix(state),
 			.color = glm::vec4(state.color, 1.0f),
-			.specular_shininess = 
+			.specular_shininess =
 				glm::vec4(state.specular_color, state.shininess)
 		};
 
