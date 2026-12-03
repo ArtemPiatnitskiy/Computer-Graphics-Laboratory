@@ -108,6 +108,8 @@ target_sources(${PROJECT_NAME} PRIVATE
 	source/scene/scene.cpp
 	source/ui/scene_ui.hpp
 	source/ui/scene_ui.cpp
+	source/render/texture_gpu.hpp
+	source/render/texture_gpu.cpp
 )
 
 # Compile shaders

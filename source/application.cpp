@@ -1,5 +1,6 @@
 #include "application.hpp"
 #include "graphics_internal.hpp"
+#include "render/texture_gpu.hpp"
 #include "ui/scene_ui.hpp"
 #include "scene/scene.hpp"
 #include "scene/camera.hpp"
@@ -134,22 +135,17 @@ namespace application {
 
 		size_t spotlight_capacity = 1;
 
-		struct TextureResources {
-			VkImage image = VK_NULL_HANDLE;
-			VmaAllocation allocation = nullptr;
-			VkImageView image_view = VK_NULL_HANDLE;
-			VkSampler sampler = VK_NULL_HANDLE;
-		};
 
-		struct MaterialResources {
-			TextureResources albedo{};
-			VkDescriptorSet descriptor_set = VK_NULL_HANDLE;
-			TextureResources specular{};
-			TextureResources emissive{};
-		};
+
+    struct MaterialResources {
+        std::optional<TextureGpu> albedo;
+        VkDescriptorSet descriptor_set = VK_NULL_HANDLE;
+        std::optional<TextureGpu> specular;
+        std::optional<TextureGpu> emissive;
+    };
 
 		std::array<MaterialResources, MATERIALS_COUNT> materials{};
-		TextureResources black_texture{};
+		std::optional<TextureGpu> black_texture;
 
 
 		bool samplers_dirty = false;
@@ -212,202 +208,29 @@ namespace application {
 
 
 
-	void createImage(
-		uint32_t width,
-		uint32_t height,
-		VkFormat format,
-		TextureResources& resources
-	) {
-		const VkImageCreateInfo image_info = {
-			.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-			.imageType = VK_IMAGE_TYPE_2D,
-			.format = format,
-			.extent = { width, height, 1 },
-			.mipLevels = 1,
-			.arrayLayers = 1,
-			.samples = VK_SAMPLE_COUNT_1_BIT,
-			.tiling = VK_IMAGE_TILING_OPTIMAL,
-			.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-			.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-			.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED
-		};
 
-		VmaAllocationCreateInfo allocation_info = {
-			.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
-			.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
-		};
 
-		const VkResult result = vmaCreateImage(
-			graphics::internal::context.allocator,
-			&image_info,
-			&allocation_info,
-			&resources.image,
-			&resources.allocation,
-			nullptr
-		);
 
-		if (result != VK_SUCCESS) {
-			throw std::runtime_error("Failed to create image");
-		}
-	}
 
-	void createImageView(TextureResources& resources, VkFormat format) {
-		VkImageViewCreateInfo view_info = {
-			.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-			.image = resources.image,
-			.viewType = VK_IMAGE_VIEW_TYPE_2D,
-			.format = format,
-			.subresourceRange = {
-				.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-				.baseMipLevel = 0,
-				.levelCount = 1,
-				.baseArrayLayer = 0,
-				.layerCount = 1
-			}
-		};
 
-		if (vkCreateImageView(
-			graphics::internal::context.device,
-			&view_info,
-			nullptr,
-			&resources.image_view
-		) != VK_SUCCESS) {
-			throw std::runtime_error("Failed to create texture image view");
-		};
-	}
 
-	void createSampler(
-		TextureResources& resources,
-		VkFilter filter = VK_FILTER_LINEAR,
-		VkSamplerAddressMode address_mode = VK_SAMPLER_ADDRESS_MODE_REPEAT
-	) {
-		VkSamplerCreateInfo sampler_info = {
-			.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-			.magFilter = filter,
-			.minFilter = filter,
-			.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
-			.addressModeU = address_mode,
-			.addressModeV = address_mode,
-			.addressModeW = address_mode,
-			.anisotropyEnable = VK_FALSE,
-			.maxAnisotropy = 1.0f,
-			.compareEnable = VK_FALSE,
-			.compareOp = VK_COMPARE_OP_ALWAYS,
-			.minLod = 0.0f,
-			.maxLod = 0.0f,
-			.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
-			.unnormalizedCoordinates = VK_FALSE,
-		};
 
-		if (vkCreateSampler(
-			graphics::internal::context.device,
-			&sampler_info,
-			nullptr,
-			&resources.sampler
-		) != VK_SUCCESS) {
-			throw std::runtime_error("Failed to create texture sampler");
-		}
-	}
 
-	void recreateSampler(
-		TextureResources& resources,
-		VkFilter filter,
-		VkSamplerAddressMode address_mode
-	) {
-		if (resources.image == VK_NULL_HANDLE) return;
 
-		const VkSampler old_sampler = resources.sampler;
-		createSampler(resources, filter, address_mode);
 
-		vkDestroySampler(
-			graphics::internal::context.device,
-			old_sampler,
-			nullptr
-		);
-	}
+void textureLoading(ResourceUploader& uploader, const std::string& path,
+                              std::optional<TextureGpu>& resources, VkFormat format = VK_FORMAT_R8G8B8A8_SRGB) {
+    int width, height, channels;
 
-	void createTextureFromPixels(ResourceUploader& uploader,
-		const void* pixels,
-		uint32_t width,
-		uint32_t height,
-		VkFormat format,
-		TextureResources& resources
-	) {
-		const VkDeviceSize bytes =
-			static_cast<VkDeviceSize>(width) * static_cast<VkDeviceSize>(height) * 4;
+    std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
+        stbi_load(path.c_str(), &width, &height, &channels, STBI_rgb_alpha), stbi_image_free);
+    if (!pixels) {
+        throw std::runtime_error("Failed to load texture image: " + path);
+    }
 
-		VkBuffer staging_buffer = VK_NULL_HANDLE;
-		VmaAllocation staging_allocation = nullptr;
-
-		createBuffer(graphics::internal::context.allocator,
-			bytes,
-			VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-			staging_buffer,
-			staging_allocation
-		);
-
-		if (vmaCopyMemoryToAllocation(
-			graphics::internal::context.allocator,
-			pixels,
-			staging_allocation,
-			0,
-			bytes
-		) != VK_SUCCESS) {
-			throw std::runtime_error("Failed to copy texture data to staging buffer");
-		}
-
-		createImage(
-			width,
-			height,
-			format,
-			resources
-		);
-
-		uploader.copyBufferToImage(
-			staging_buffer,
-			resources.image,
-			static_cast<uint32_t>(width),
-			static_cast<uint32_t>(height)
-		);
-
-		vmaDestroyBuffer(
-			graphics::internal::context.allocator,
-			staging_buffer,
-			staging_allocation
-		);
-
-		createImageView(resources, format);
-		createSampler(resources);
-
-	}
-
-	void textureLoading(ResourceUploader& uploader,
-		const std::string& path,
-		TextureResources& resources,
-		VkFormat format = VK_FORMAT_R8G8B8A8_SRGB
-	) {
-		int width, height, channels;
-		std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
-			stbi_load(
-				path.c_str(),
-				&width, &height,
-				&channels,
-				STBI_rgb_alpha
-			),
-			stbi_image_free
-		);
-		if (!pixels) {
-			throw std::runtime_error("Failed to load texture image: " + path);
-		}
-
-		createTextureFromPixels(uploader,
-			pixels.get(),
-			static_cast<uint32_t>(width),
-			static_cast<uint32_t>(height),
-			format,
-			resources
-		);
-	}
+    resources.emplace(graphics::internal::context.device, graphics::internal::context.allocator, uploader, pixels.get(),
+                      static_cast<uint32_t>(width), static_cast<uint32_t>(height), format);
+}
 
 	void generateMaterialMaps(
 		const std::string& albedo_path,
@@ -562,17 +385,7 @@ namespace application {
 		);
 	}
 
-	void destroyTexture(TextureResources& resources) {
-		const auto& context = graphics::internal::context;
-		vkDestroySampler(context.device, resources.sampler, nullptr);
-		vkDestroyImageView(context.device, resources.image_view, nullptr);
-		vmaDestroyImage(
-			context.allocator,
-			resources.image,
-			resources.allocation
-		);
-		resources = {};
-	}
+
 
 	VkDescriptorSetLayout createDescriptorSetLayout(
 		const VkDescriptorSetLayoutBinding* bindings,
@@ -698,50 +511,39 @@ namespace application {
 		}
 	}
 
-	void writeTextureDescriptor(
-		VkDescriptorSet descriptor_set,
-		uint32_t binding,
-		const TextureResources& resources
-	) {
-		const VkDescriptorImageInfo image_info = {
-			.sampler = resources.sampler,
-			.imageView = resources.image_view,
-			.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-		};
+void writeTextureDescriptor(VkDescriptorSet descriptor_set, uint32_t binding,
+                                      const TextureGpu& resources) {
+    const VkDescriptorImageInfo image_info = {.sampler = resources.sampler(),
+                                              .imageView = resources.imageView(),
+                                              .imageLayout =
+                                                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 
-		const VkWriteDescriptorSet descriptor_write = {
-			.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-			.dstSet = descriptor_set,
-			.dstBinding = binding,
-			.dstArrayElement = 0,
-			.descriptorCount = 1,
-			.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-			.pImageInfo = &image_info
-		};
+    const VkWriteDescriptorSet descriptor_write = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                                   .dstSet = descriptor_set,
+                                                   .dstBinding = binding,
+                                                   .dstArrayElement = 0,
+                                                   .descriptorCount = 1,
+                                                   .descriptorType =
+                                                       VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                                   .pImageInfo = &image_info};
 
-		vkUpdateDescriptorSets(
-			graphics::internal::context.device,
-			1, &descriptor_write,
-			0, nullptr
-		);
-	}
+    vkUpdateDescriptorSets(graphics::internal::context.device, 1, &descriptor_write, 0, nullptr);
+}
 
-	void writeMaterialTextureDescriptors() {
-		for (const auto& material : materials) {
-			writeTextureDescriptor(material.descriptor_set, 1, material.albedo);
+void writeMaterialTextureDescriptors() {
+    for (const auto& material : materials) {
+        writeTextureDescriptor(material.descriptor_set, 1, material.albedo.value());
 
-			const auto& specular_texture =
-				material.specular.image != VK_NULL_HANDLE
-					? material.specular : black_texture;
+        const auto& specular_texture =
+            material.specular ? material.specular.value() : black_texture.value();
 
-			const auto& emissive_texture =
-				material.emissive.image != VK_NULL_HANDLE
-					? material.emissive : black_texture;
+        const auto& emissive_texture =
+            material.emissive ? material.emissive.value() : black_texture.value();
 
-			writeTextureDescriptor(material.descriptor_set, 2, specular_texture);
-			writeTextureDescriptor(material.descriptor_set, 3, emissive_texture);
-		}
-	}
+        writeTextureDescriptor(material.descriptor_set, 2, specular_texture);
+        writeTextureDescriptor(material.descriptor_set, 3, emissive_texture);
+    }
+}
 
 	void writePointLightDescriptor(VkDeviceSize light_bytes) {
 		const VkDescriptorBufferInfo buffer_info = {
@@ -1449,6 +1251,37 @@ namespace application {
 
 }
 
+void updateSamplers() {
+    constexpr VkFilter filters[] = {VK_FILTER_NEAREST, VK_FILTER_LINEAR};
+    constexpr VkSamplerAddressMode address_modes[] = {VK_SAMPLER_ADDRESS_MODE_REPEAT,
+                                                      VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT,
+                                                      VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
+
+    const VkFilter filter = filters[scene.settings.texture_filter];
+    const VkSamplerAddressMode address_mode = address_modes[scene.settings.texture_address_mode];
+
+    // Старые дескрипторы уже не используются очередью при замене сэмплеров.
+    try {
+        for (auto& material : materials) {
+            material.albedo.value().recreateSampler(filter, address_mode);
+            if (material.specular) {
+                material.specular->recreateSampler(filter, address_mode);
+            }
+            if (material.emissive) {
+                material.emissive->recreateSampler(filter, address_mode);
+            }
+        }
+        black_texture.value().recreateSampler(filter, address_mode);
+
+    } catch (...) {
+        // Часть текстур могла получить новые сэмплеры до ошибки.
+        writeMaterialTextureDescriptors();
+        throw;
+    }
+    writeMaterialTextureDescriptors();
+    samplers_dirty = false;
+}
+
 bool initialize() {
 	VkPhysicalDeviceProperties device_properties;
 	vkGetPhysicalDeviceProperties(graphics::internal::context.physical_device, &device_properties);
@@ -1485,12 +1318,7 @@ bool initialize() {
 
 	const std::array<uint8_t, 4> black_pixel{0, 0, 0, 255};
 
-	createTextureFromPixels(uploader,
-		black_pixel.data(),
-		1, 1,
-		VK_FORMAT_R8G8B8A8_UNORM,
-		black_texture
-	);
+	black_texture.emplace(context.device, context.allocator, uploader, black_pixel.data(), 1, 1, VK_FORMAT_R8G8B8A8_UNORM);
 
 	textureLoading(uploader, "textures/space.png", materials[0].albedo);
 	textureLoading(uploader, "textures/milkyWay.png", materials[1].albedo);
@@ -1640,15 +1468,11 @@ void shutdown() {
 	sphere_mesh.reset();
 	cone_mesh.reset();
 	for (auto& material : materials) {
-		destroyTexture(material.albedo);
-		if (material.specular.image != VK_NULL_HANDLE) {
-			destroyTexture(material.specular);
-		}
-		if (material.emissive.image != VK_NULL_HANDLE) {
-			destroyTexture(material.emissive);
-		}
-	}
-	destroyTexture(black_texture);
+        material.albedo.reset();
+        material.specular.reset();
+        material.emissive.reset();
+    }
+    black_texture.reset();
 	vmaDestroyBuffer(context.allocator, point_light_buffer, point_light_allocation);
 	vmaDestroyBuffer(context.allocator, spot_light_buffer, spot_light_allocation);
 	destroyUniformBuffer(scene_resources);
@@ -1714,31 +1538,7 @@ void render(const graphics::internal::FrameData& fd) {
 	ensurePointLightCapacity();
 	ensureSpotLightCapacity();
 
-	if (samplers_dirty) {
-		constexpr VkFilter filters[] = {
-			VK_FILTER_NEAREST,
-			VK_FILTER_LINEAR
-		};
-		constexpr VkSamplerAddressMode address_modes[] = {
-			VK_SAMPLER_ADDRESS_MODE_REPEAT,
-			VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT,
-			VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
-		};
-
-		const VkFilter filter = filters[scene.settings.texture_filter];
-		const VkSamplerAddressMode address_mode = address_modes[scene.settings.texture_address_mode];
-
-		// prepare() дождался предыдущего кадра; старые команды уже сброшены.
-		for (auto& material : materials) {
-			recreateSampler(material.albedo, filter, address_mode);
-			recreateSampler(material.specular, filter, address_mode);
-			recreateSampler(material.emissive, filter, address_mode);
-		}
-		recreateSampler(black_texture, filter, address_mode);
-
-		writeMaterialTextureDescriptors();
-		samplers_dirty = false;
-	}
+	if (samplers_dirty) { updateSamplers(); }
 
 	const VkCommandBufferBeginInfo command_buffer_begin = {
 		.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
