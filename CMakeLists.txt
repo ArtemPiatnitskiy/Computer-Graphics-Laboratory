@@ -102,6 +102,8 @@ target_sources(${PROJECT_NAME} PRIVATE
 	source/render/buffer_allocation.cpp
 	source/render/mesh_gpu.hpp
 	source/render/mesh_gpu.cpp
+	source/scene/camera.hpp
+	source/scene/camera.cpp
 )
 
 # Compile shaders

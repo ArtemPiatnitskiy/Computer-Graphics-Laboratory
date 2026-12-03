@@ -1,5 +1,6 @@
 #include "application.hpp"
 #include "graphics_internal.hpp"
+#include "scene/camera.hpp"
 #include "render/mesh_gpu.hpp"
 #include <optional>
 #include "render/buffer_allocation.hpp"
@@ -64,15 +65,11 @@ namespace application {
 		VkDeviceSize model_uniform_stride = 0;
 		size_t model_uniform_capacity = OBJECTS_COUNT;
 
-		glm::vec3 camera_position{0.0f, 0.0f, 4.0f};
-		glm::vec3 camera_forward{0.0f, 0.0f, -1.0f};
+		Camera camera;
 		float camera_speed = 2.0f;
 		bool mouse_look_enabled = false;
 
-		float camera_yaw = -90.0f;
-		float camera_pitch = 0.0f;
 		float mouse_sensitivity = 0.1f; // градусов на единицу смещения мыши
-		float camera_fov_degrees = 50.0f;
 
 		glm::vec3 ambient_color{1.0f};
 		float ambient_intensity = 0.2f;
@@ -209,7 +206,6 @@ namespace application {
 		float animation_speed = 1.0f; // радиан фазы в секунду
 		float trajectory_size = 0.6f;
 
-		int projection_mod = 1; // 1 - перспективная; 2 - ортографическая
 
 
 
@@ -1218,46 +1214,9 @@ namespace application {
 		return result_pipeline;
 	}
 
-	glm::mat4 makeViewMatrix() {
-		// Переводим мировые координаты в систему текущей камеры.
-		const auto view_matrix = glm::lookAtRH(
-			camera_position, // положение камеры
-			camera_position + camera_forward, // точка, на которую смотрим
-			glm::vec3(0.0f, 1.0f, 0.0f)  // направление вверх
-		);
-		return view_matrix;
-	}
 
-	glm::mat4 makeProjectionMatrix(float aspect, int mode) {
-		glm::mat4 result(1.0f);
-		const auto fov = glm::radians(camera_fov_degrees);
-		// RH означает выбранную нами правую систему координат
-		// ZO — глубина NDC после деления на W в диапазоне [0, 1].
-		switch(mode) {
-			case 1 :
-				result = glm::perspectiveRH_ZO(
-					fov, // полный вертикальный угол обзора перспективной камеры
-					aspect, // ширина изображения, делённая на высоту (соотношение сторон)
-					// расстояния до ближней и дальней плоскостей отсечения, измеренные вдоль направления взгляда.
-					0.1f,
-					100.0f
-				);
-				break;
-			case 2 :
-				const float half_height = 1.8f; // задаёт ортографическую область высотой 3.6 единицы.
-				// Ширину согласуем с пропорциями окна.
-				const float half_width = half_height * aspect;
 
-				result = glm::orthoRH_ZO(
-					-half_width, half_width,
-					-half_height, half_height,
-					0.1f, 100.0f
-				);
-				break;
-		}
-		result[1][1] *= -1; // Согласуем направление Y проекции с viewport Vulkan положительной высоты.
-		return result;
-	}
+
 
 	glm::vec3 makeAnimationOffset(float phase, float size) {
 		const float envelope = 0.5f * (1.0f - glm::cos(phase));
@@ -1794,17 +1753,17 @@ void shutdown() {
 namespace {
 
 	void drawCameraControls() {
-		ImGui::RadioButton("Perspective", &projection_mod, 1);
+		ImGui::RadioButton("Perspective", &camera.projection_mode, 1);
 		ImGui::SameLine();
-		ImGui::RadioButton("Orthographic", &projection_mod, 2);
+		ImGui::RadioButton("Orthographic", &camera.projection_mode, 2);
 		ImGui::SliderFloat(
-			"Camera FOV", &camera_fov_degrees,
+			"Camera FOV", &camera.camera_fov_degrees,
 			1.0f, 179.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp
 		);
-		ImGui::DragFloat3("Camera Position", glm::value_ptr(camera_position), 0.05f);
-		ImGui::DragFloat("Camera Yaw", &camera_yaw, 0.5f);
+		ImGui::DragFloat3("Camera Position", glm::value_ptr(camera.position), 0.05f);
+		ImGui::DragFloat("Camera Yaw", &camera.forward_angles.x, 0.5f);
 		ImGui::SliderFloat(
-			"Camera Pitch", &camera_pitch,
+			"Camera Pitch", &camera.forward_angles.y,
 			-89.0f, 89.0f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp
 		);
 	}
@@ -2029,34 +1988,29 @@ namespace {
 			);
 		}
 		if (mouse_look_enabled && !mouse_look_just_enabled) {
-			camera_yaw += io.MouseDelta.x * mouse_sensitivity;
-			camera_pitch -= io.MouseDelta.y * mouse_sensitivity;
-			camera_pitch = glm::clamp(camera_pitch, -89.0f, 89.0f);
+			camera.forward_angles.x += io.MouseDelta.x * mouse_sensitivity;
+			camera.forward_angles.y -= io.MouseDelta.y * mouse_sensitivity;
+			camera.forward_angles.y = glm::clamp(camera.forward_angles.y, -89.0f, 89.0f);
 		}
 	}
 
 	void updateCameraMovement() {
+
 		const auto& io = ImGui::GetIO();
-		const float yaw = glm::radians(camera_yaw);
-		const float pitch = glm::radians(camera_pitch);
-		camera_forward = glm::normalize(glm::vec3(
-			std::cos(pitch) * std::cos(yaw),
-			std::sin(pitch),
-			std::cos(pitch) * std::sin(yaw)
-		));
 
 		if (io.WantCaptureKeyboard) return;
+		const auto& forward = camera.forward;
 		const glm::vec3 world_up{0.0f, 1.0f, 0.0f};
-		const glm::vec3 camera_right = glm::normalize(glm::cross(camera_forward, world_up));
+		const glm::vec3 camera_right = glm::normalize(glm::cross(forward, world_up));
 		glm::vec3 movement{0.0f};
-		if (ImGui::IsKeyDown(ImGuiKey_W)) movement += camera_forward;
-		if (ImGui::IsKeyDown(ImGuiKey_S)) movement -= camera_forward;
+		if (ImGui::IsKeyDown(ImGuiKey_W)) movement += forward;
+		if (ImGui::IsKeyDown(ImGuiKey_S)) movement -= forward;
 		if (ImGui::IsKeyDown(ImGuiKey_A)) movement -= camera_right;
 		if (ImGui::IsKeyDown(ImGuiKey_D)) movement += camera_right;
 		if (ImGui::IsKeyDown(ImGuiKey_Space)) movement.y += 1.0f;
 		if (ImGui::IsKeyDown(ImGuiKey_LeftShift)) movement.y -= 1.0f;
 		if (glm::dot(movement, movement) > 0.0f) {
-			camera_position += glm::normalize(movement) * camera_speed * io.DeltaTime;
+			camera.position += glm::normalize(movement) * camera_speed * io.DeltaTime;
 		}
 	}
 
@@ -2066,6 +2020,7 @@ void update(double time, GLFWwindow* window) {
 	updateMouseLook(window);
 	drawSceneWindow();
 	drawObjectsWindow(time);
+	camera.updateForwardDirection();
 	updateCameraMovement();
 }
 
@@ -2151,8 +2106,8 @@ void render(const graphics::internal::FrameData& fd) {
 		static_cast<float>(context.swapchain_extent.height);
 
 	const SceneUniforms scene_uniforms = {
-		.view_projection = makeProjectionMatrix(aspect, projection_mod) * makeViewMatrix(),
-		.camera_position = glm::vec4(camera_position, 1.0f),
+		.view_projection = camera.makeProjectionMatrix(aspect) * camera.makeViewMatrix(),
+		.camera_position = glm::vec4(camera.position, 1.0f),
 		.ambient = glm::vec4(ambient_color, ambient_intensity),
 		.light_direction = glm::vec4(light_direction, 0.0f),
 		.light_color_intensity = glm::vec4(light_color, light_intensity),
