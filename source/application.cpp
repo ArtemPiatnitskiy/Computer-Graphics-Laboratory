@@ -1,5 +1,7 @@
 #include "application.hpp"
 #include "graphics_internal.hpp"
+#include "render/buffer_allocation.hpp"
+#include "render/resource_uploader.hpp"
 #include "scene/mesh_data.hpp"
 #include <cstdint>
 #include <exception>
@@ -56,7 +58,6 @@ namespace application {
 		VkDescriptorSetLayout model_set_layout = VK_NULL_HANDLE;
 		VkDescriptorPool descriptor_pool = VK_NULL_HANDLE;
 
-		VkCommandPool upload_command_pool = VK_NULL_HANDLE;
 
 		VkDeviceSize model_uniform_stride = 0;
 		size_t model_uniform_capacity = OBJECTS_COUNT;
@@ -264,315 +265,13 @@ namespace application {
 		return shader_module;
 	}
 
-	void createBuffer(
-		VkDeviceSize bytes,
-		VkBufferUsageFlags usage,
-		VkBuffer& buffer,
-		VmaAllocation& allocation,
-		bool host_access = true
-	) {
-		if (bytes == 0) {
-			throw std::invalid_argument("Buffer size must be greater than zero");
-		}
 
-		const VkBufferCreateInfo buffer_info = {
-			.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-			.size = bytes,
-			.usage = usage,
-			.sharingMode = VK_SHARING_MODE_EXCLUSIVE
-		};
 
-		VmaAllocationCreateInfo allocation_info{};
 
-		if (host_access) {
-			allocation_info.flags =
-				VMA_ALLOCATION_CREATE_MAPPED_BIT |
-				VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
-			allocation_info.usage = VMA_MEMORY_USAGE_AUTO;
-		} else {
-			allocation_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-			allocation_info.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-		}
 
-		const VkResult result = vmaCreateBuffer(
-			graphics::internal::context.allocator,
-			&buffer_info,
-			&allocation_info,
-			&buffer,
-			&allocation,
-			nullptr
-		);
-		if (result != VK_SUCCESS) {
-			throw std::runtime_error(
-				"Failed to create buffer (bytes=" + std::to_string(bytes) +
-				", usage=" + std::to_string(usage) +
-				", VkResult=" + std::to_string(result) + ")"
-			);
-		}
-	}
 
-	void copyBuffer(VkBuffer source, VkBuffer destination, VkDeviceSize bytes) {
-		const auto& context = graphics::internal::context;
 
-		VkCommandBuffer command_buffer = VK_NULL_HANDLE;
 
-		const VkCommandBufferAllocateInfo allocate_info = {
-			.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-			.commandPool = upload_command_pool,
-			.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-			.commandBufferCount = 1
-		};
-
-		vkAllocateCommandBuffers(
-			context.device,
-			&allocate_info,
-			&command_buffer
-		);
-
-		const VkCommandBufferBeginInfo begin_info = {
-			.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-			.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
-		};
-
-		vkBeginCommandBuffer(
-			command_buffer,
-			&begin_info
-		);
-
-		const VkBufferCopy region = {
-			.srcOffset = 0,
-			.dstOffset = 0,
-			.size = bytes
-		};
-
-		vkCmdCopyBuffer(command_buffer, source, destination, 1, &region);
-
-		const VkMemoryBarrier barrier = {
-			.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-			.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-			.dstAccessMask =
-				VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT |
-				VK_ACCESS_INDEX_READ_BIT
-		};
-
-		vkCmdPipelineBarrier(
-			command_buffer,
-			VK_PIPELINE_STAGE_TRANSFER_BIT,
-			VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
-			0,
-			1, &barrier,
-			0, nullptr,
-			0, nullptr
-		);
-
-		if (vkEndCommandBuffer(command_buffer) != VK_SUCCESS) {
-			throw std::runtime_error("Failed to end upload command buffer");
-		}
-
-		const VkSubmitInfo submit_info = {
-			.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-			.commandBufferCount = 1,
-			.pCommandBuffers = &command_buffer
-		};
-
-		if (vkQueueSubmit(
-			context.graphics_queue, 1, &submit_info, VK_NULL_HANDLE
-		) != VK_SUCCESS) {
-			throw std::runtime_error("Failed to submit upload commands");
-		}
-
-		if (vkQueueWaitIdle(context.graphics_queue) != VK_SUCCESS) {
-			throw std::runtime_error("Failed to wait for upload completion");
-		}
-
-		vkFreeCommandBuffers(
-			context.device, upload_command_pool, 1, &command_buffer
-		);
-	}
-
-	void copyBufferToImage(
-		VkBuffer source,
-		VkImage destination,
-		uint32_t width,
-		uint32_t height
-	) {
-		const auto& context = graphics::internal::context;
-
-		VkCommandBuffer command_buffer = VK_NULL_HANDLE;
-
-		const VkCommandBufferAllocateInfo allocate_info = {
-			.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-			.commandPool = upload_command_pool,
-			.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-			.commandBufferCount = 1
-		};
-
-		if (vkAllocateCommandBuffers(
-			context.device,
-			&allocate_info,
-			&command_buffer
-		) != VK_SUCCESS) {
-			throw std::runtime_error("Failed to allocate upload command buffer");
-		}
-
-		const VkCommandBufferBeginInfo begin_info = {
-			.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-			.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
-		};
-
-		if (vkBeginCommandBuffer(
-			command_buffer,
-			&begin_info
-		) != VK_SUCCESS) {
-			throw std::runtime_error("Failed to begin upload command buffer");
-		}
-
-		const VkImageMemoryBarrier image_barrier = {
-			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-			.srcAccessMask = 0,
-			.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-			.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-			.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-			.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-			.image = destination,
-			.subresourceRange = {
-				.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-				.baseMipLevel = 0,
-				.levelCount = 1,
-				.baseArrayLayer = 0,
-				.layerCount = 1
-			}
-		};
-
-		VkBufferImageCopy region = {
-			.bufferOffset = 0,
-			.bufferRowLength = 0,
-			.bufferImageHeight = 0,
-			.imageSubresource = {
-				.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-				.mipLevel = 0,
-				.baseArrayLayer = 0,
-				.layerCount = 1
-			},
-			.imageOffset = { 0, 0, 0 },
-			.imageExtent = { width, height, 1 }
-		};
-
-		vkCmdPipelineBarrier(
-			command_buffer,
-			VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-			VK_PIPELINE_STAGE_TRANSFER_BIT,
-			0,
-			0, nullptr,
-			0, nullptr,
-			1, &image_barrier
-		);
-
-		vkCmdCopyBufferToImage(
-			command_buffer,
-			source,
-			destination,
-			VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-			1, &region
-		);
-
-		const VkImageMemoryBarrier transfer_to_sampled = {
-			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-			.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, // Ждём, когда закончится запись в память изображения
-			.dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
-			// В конце барьера должно быть готово чтение из шейдера
-			.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-			.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, // в состояние, оптимальное для чтения/сэпмлирования
-			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-			// из шейдера GPU
-			.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-			.image = destination,
-				.subresourceRange = {
-				.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-				.baseMipLevel = 0,
-				.levelCount = 1,
-				.baseArrayLayer = 0,
-				.layerCount = 1,
-			}
-		};
-
-		vkCmdPipelineBarrier(
-			command_buffer,
-			VK_PIPELINE_STAGE_TRANSFER_BIT,
-			VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-			0,
-			0, nullptr,
-			0, nullptr,
-			1, &transfer_to_sampled
-		);
-
-		if (vkEndCommandBuffer(command_buffer) != VK_SUCCESS) {
-			throw std::runtime_error("Failed to end upload command buffer");
-		}
-
-		const VkSubmitInfo submit_info = {
-			.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-			.commandBufferCount = 1,
-			.pCommandBuffers = &command_buffer
-		};
-
-		if (vkQueueSubmit(
-			context.graphics_queue, 1, &submit_info, VK_NULL_HANDLE
-		) != VK_SUCCESS) {
-			throw std::runtime_error("Failed to submit upload commands");
-		}
-
-		if (vkQueueWaitIdle(context.graphics_queue) != VK_SUCCESS) {
-			throw std::runtime_error("Failed to wait for upload completion");
-		}
-
-		vkFreeCommandBuffers(
-			context.device, upload_command_pool, 1, &command_buffer
-		);
-	}
-
-	void uploadMeshBuffer(
-		const void* data,
-		VkDeviceSize bytes,
-		VkBufferUsageFlags usage,
-		VkBuffer& buffer,
-		VmaAllocation& allocation
-	) {
-		VkBuffer staging_buffer = VK_NULL_HANDLE;
-		VmaAllocation staging_allocation = nullptr;
-
-		createBuffer(
-			bytes,
-			VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-			staging_buffer,
-			staging_allocation
-		);
-
-		vmaCopyMemoryToAllocation(
-			graphics::internal::context.allocator,
-			data,
-			staging_allocation,
-			0,
-			bytes
-		);
-
-		createBuffer(
-			bytes,
-			usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-			buffer,
-			allocation,
-			false
-		);
-
-		copyBuffer(staging_buffer, buffer, bytes);
-
-		vmaDestroyBuffer(
-			graphics::internal::context.allocator,
-			staging_buffer,
-			staging_allocation
-		);
-	}
 
 	void createImage(
 		uint32_t width,
@@ -688,7 +387,7 @@ namespace application {
 		);
 	}
 
-	void createTextureFromPixels(
+	void createTextureFromPixels(ResourceUploader& uploader,
 		const void* pixels,
 		uint32_t width,
 		uint32_t height,
@@ -701,7 +400,7 @@ namespace application {
 		VkBuffer staging_buffer = VK_NULL_HANDLE;
 		VmaAllocation staging_allocation = nullptr;
 
-		createBuffer(
+		createBuffer(graphics::internal::context.allocator,
 			bytes,
 			VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
 			staging_buffer,
@@ -725,7 +424,7 @@ namespace application {
 			resources
 		);
 
-		copyBufferToImage(
+		uploader.copyBufferToImage(
 			staging_buffer,
 			resources.image,
 			static_cast<uint32_t>(width),
@@ -743,7 +442,7 @@ namespace application {
 
 	}
 
-	void textureLoading(
+	void textureLoading(ResourceUploader& uploader,
 		const std::string& path,
 		TextureResources& resources,
 		VkFormat format = VK_FORMAT_R8G8B8A8_SRGB
@@ -762,7 +461,7 @@ namespace application {
 			throw std::runtime_error("Failed to load texture image: " + path);
 		}
 
-		createTextureFromPixels(
+		createTextureFromPixels(uploader,
 			pixels.get(),
 			static_cast<uint32_t>(width),
 			static_cast<uint32_t>(height),
@@ -875,40 +574,40 @@ namespace application {
 	}
 
 	void createUniformBuffer(UniformResources& resources, VkDeviceSize bytes) {
-		createBuffer(
+		createBuffer(graphics::internal::context.allocator,
 			bytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
 			resources.uniform_buffer, resources.uniform_allocation
 		);
 	}
 
 	void createPointLightBuffer(VkDeviceSize bytes) {
-		createBuffer(
+		createBuffer(graphics::internal::context.allocator,
 			bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
 			point_light_buffer, point_light_allocation
 		);
 	}
 
 	void createSpotLightBuffer(VkDeviceSize bytes) {
-		createBuffer(
+		createBuffer(graphics::internal::context.allocator,
 			bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
 			spot_light_buffer, spot_light_allocation
 		);
 	}
 
-	void createMeshBuffers(
+	void createMeshBuffers(ResourceUploader& uploader,
 		const Mesh& mesh,
 		MeshResources& resources
 	) {
 		const VkDeviceSize vertex_bytes = mesh.vertices.size() * sizeof(Vertex);
 		const VkDeviceSize index_bytes = mesh.indices.size() * sizeof(uint32_t);
 
-		uploadMeshBuffer(
+		uploader.uploadMeshBuffer(graphics::internal::context.allocator,
 			mesh.vertices.data(), vertex_bytes,
 			VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
 			resources.vertex_buffer, resources.vertex_allocation
 		);
 
-		uploadMeshBuffer(
+		uploader.uploadMeshBuffer(graphics::internal::context.allocator,
 			mesh.indices.data(), index_bytes,
 			VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
 			resources.index_buffer, resources.index_allocation
@@ -1030,24 +729,7 @@ namespace application {
 		return descriptor_pool;
 	}
 
-	void createUploadCommandPool() {
-		const auto& context = graphics::internal::context;
 
-		const VkCommandPoolCreateInfo pool_info = {
-			.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-			.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
-			.queueFamilyIndex = context.graphics_queue_index
-		};
-
-		if (vkCreateCommandPool(
-			context.device,
-			&pool_info,
-			nullptr,
-			&upload_command_pool
-		) != VK_SUCCESS) {
-			throw std::runtime_error("Failed to create upload command pool");
-		}
-	}
 
 	VkDescriptorSet allocateDescriptorSet(VkDescriptorSetLayout layout) {
 		const VkDescriptorSetAllocateInfo allocate_info = {
@@ -1211,7 +893,7 @@ namespace application {
 		VkBuffer new_buffer = VK_NULL_HANDLE;
 		VmaAllocation new_allocation = nullptr;
 
-		createBuffer(
+		createBuffer(graphics::internal::context.allocator,
 			new_bytes,
 			VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
 			new_buffer,
@@ -1245,7 +927,7 @@ namespace application {
 		VkBuffer new_buffer = VK_NULL_HANDLE;
 		VmaAllocation new_allocation = nullptr;
 
-		createBuffer(
+		createBuffer(graphics::internal::context.allocator,
 			new_bytes,
 			VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
 			new_buffer,
@@ -1285,7 +967,7 @@ namespace application {
 		const VkBuffer old_buffer = model_resources.uniform_buffer;
 		const VmaAllocation old_allocation = model_resources.uniform_allocation;
 
-		createBuffer(
+		createBuffer(graphics::internal::context.allocator,
 			new_bytes,
 			VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
 			new_buffer,
@@ -1938,7 +1620,8 @@ bool initialize() {
 	const Mesh sphere = makeSphere(12, 24);
 	const Mesh cone = makeConeLines(24);
 
-	createUploadCommandPool();
+	const auto& context = graphics::internal::context;
+	ResourceUploader uploader(context.device, context.graphics_queue, context.graphics_queue_index);
 
 	generateMaterialMaps(
 		"textures/space.png",
@@ -1946,32 +1629,32 @@ bool initialize() {
 		"textures/space_emissive.png"
 	);
 
-	textureLoading(
+	textureLoading(uploader,
 		"textures/space_specular.png",
 		materials[0].specular,
 		VK_FORMAT_R8G8B8A8_UNORM
 	);
 
-	textureLoading(
+	textureLoading(uploader,
 		"textures/space_emissive.png",
 		materials[0].emissive
 	);
 
 	const std::array<uint8_t, 4> black_pixel{0, 0, 0, 255};
 
-	createTextureFromPixels(
+	createTextureFromPixels(uploader,
 		black_pixel.data(),
 		1, 1,
 		VK_FORMAT_R8G8B8A8_UNORM,
 		black_texture
 	);
 
-	textureLoading("textures/space.png", materials[0].albedo);
-	textureLoading("textures/milkyWay.png", materials[1].albedo);
+	textureLoading(uploader, "textures/space.png", materials[0].albedo);
+	textureLoading(uploader, "textures/milkyWay.png", materials[1].albedo);
 
-	createMeshBuffers(tour, torus_mesh);
-	createMeshBuffers(sphere, sphere_mesh);
-	createMeshBuffers(cone, cone_mesh);
+	createMeshBuffers(uploader, tour, torus_mesh);
+	createMeshBuffers(uploader, sphere, sphere_mesh);
+	createMeshBuffers(uploader, cone, cone_mesh);
 
 	std::cout << "Vertices: " << tour.vertices.size() << std::endl;
 	std::cout << "Indices: " << tour.indices.size() << std::endl;
@@ -2140,7 +1823,7 @@ void shutdown() {
 	vkDestroyDescriptorSetLayout(context.device, scene_set_layout, nullptr);
 	vkDestroyDescriptorSetLayout(context.device, model_set_layout, nullptr);
 	vkDestroyDescriptorPool(context.device, descriptor_pool, nullptr);
-	vkDestroyCommandPool(context.device, upload_command_pool, nullptr);
+
 }
 
 namespace {

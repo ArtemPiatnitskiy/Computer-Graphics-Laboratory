@@ -96,6 +96,10 @@ target_sources(${PROJECT_NAME} PRIVATE
 	${imgui_SOURCE_DIR}/imgui_demo.cpp
 	source/scene/mesh_data.cpp
 	source/scene/mesh_data.hpp
+	source/render/resource_uploader.cpp
+	source/render/resource_uploader.hpp
+	source/render/buffer_allocation.hpp
+	source/render/buffer_allocation.cpp
 )
 
 # Compile shaders
