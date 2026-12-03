@@ -100,6 +100,8 @@ target_sources(${PROJECT_NAME} PRIVATE
 	source/render/resource_uploader.hpp
 	source/render/buffer_allocation.hpp
 	source/render/buffer_allocation.cpp
+	source/render/mesh_gpu.hpp
+	source/render/mesh_gpu.cpp
 )
 
 # Compile shaders

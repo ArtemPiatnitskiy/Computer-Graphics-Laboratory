@@ -1,5 +1,7 @@
 #include "application.hpp"
 #include "graphics_internal.hpp"
+#include "render/mesh_gpu.hpp"
+#include <optional>
 #include "render/buffer_allocation.hpp"
 #include "render/resource_uploader.hpp"
 #include "scene/mesh_data.hpp"
@@ -82,19 +84,11 @@ namespace application {
 
 
 
-		struct MeshResources {
-			VkBuffer vertex_buffer = VK_NULL_HANDLE;
-			VmaAllocation vertex_allocation = nullptr;
 
-			VkBuffer index_buffer = VK_NULL_HANDLE;
-			VmaAllocation index_allocation = nullptr;
 
-			uint32_t index_count = 0;
-		};
-
-		MeshResources torus_mesh{};
-		MeshResources sphere_mesh{};
-		MeshResources cone_mesh{};
+		std::optional<MeshGpu> torus_mesh;
+		std::optional<MeshGpu> sphere_mesh;
+		std::optional<MeshGpu> cone_mesh;
 
 		struct SceneUniforms {
 			alignas(16) glm::mat4 view_projection;
@@ -594,40 +588,9 @@ namespace application {
 		);
 	}
 
-	void createMeshBuffers(ResourceUploader& uploader,
-		const Mesh& mesh,
-		MeshResources& resources
-	) {
-		const VkDeviceSize vertex_bytes = mesh.vertices.size() * sizeof(Vertex);
-		const VkDeviceSize index_bytes = mesh.indices.size() * sizeof(uint32_t);
 
-		uploader.uploadMeshBuffer(graphics::internal::context.allocator,
-			mesh.vertices.data(), vertex_bytes,
-			VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-			resources.vertex_buffer, resources.vertex_allocation
-		);
 
-		uploader.uploadMeshBuffer(graphics::internal::context.allocator,
-			mesh.indices.data(), index_bytes,
-			VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-			resources.index_buffer, resources.index_allocation
-		);
 
-		resources.index_count = static_cast<uint32_t>(mesh.indices.size());
-	}
-
-	void destroyMeshBuffers(MeshResources& resources) {
-		auto& allocator = graphics::internal::context.allocator;
-
-		vmaDestroyBuffer(
-			allocator, resources.vertex_buffer, resources.vertex_allocation
-		);
-		vmaDestroyBuffer(
-			allocator, resources.index_buffer, resources.index_allocation
-		);
-
-		resources = {};
-	}
 
 	void updateUniformBuffer(
 		const void* data,
@@ -1388,7 +1351,7 @@ namespace application {
 		);
 
 		vkCmdDrawIndexed(
-			command_buffer, sphere_mesh.index_count,
+			command_buffer, sphere_mesh.value().indexCount(),
 			1, 0, 0, 0
 		);
 	}
@@ -1403,14 +1366,15 @@ namespace application {
 
 		const VkDeviceSize offset = 0;
 
-		vkCmdBindVertexBuffers(
+		const VkBuffer vertex_buffer = sphere_mesh.value().vertexBuffer();
+	vkCmdBindVertexBuffers(
 			command_buffer, 0, 1,
-			&sphere_mesh.vertex_buffer, &offset
+			&vertex_buffer, &offset
 		);
 
 		vkCmdBindIndexBuffer(
 			command_buffer,
-			sphere_mesh.index_buffer,
+			sphere_mesh.value().indexBuffer(),
 			0,
 			VK_INDEX_TYPE_UINT32
 		);
@@ -1543,14 +1507,15 @@ namespace application {
 
 		const VkDeviceSize offset = 0;
 
-		vkCmdBindVertexBuffers(
+		const VkBuffer vertex_buffer = cone_mesh.value().vertexBuffer();
+	vkCmdBindVertexBuffers(
 			command_buffer, 0, 1,
-			&cone_mesh.vertex_buffer, &offset
+			&vertex_buffer, &offset
 		);
 
 		vkCmdBindIndexBuffer(
 			command_buffer,
-			cone_mesh.index_buffer,
+			cone_mesh.value().indexBuffer(),
 			0,
 			VK_INDEX_TYPE_UINT32
 		);
@@ -1598,7 +1563,7 @@ namespace application {
 
 			vkCmdDrawIndexed(
 				command_buffer,
-				cone_mesh.index_count,
+				cone_mesh.value().indexCount(),
 				1, 0, 0, 0
 			);
 		}
@@ -1652,13 +1617,13 @@ bool initialize() {
 	textureLoading(uploader, "textures/space.png", materials[0].albedo);
 	textureLoading(uploader, "textures/milkyWay.png", materials[1].albedo);
 
-	createMeshBuffers(uploader, tour, torus_mesh);
-	createMeshBuffers(uploader, sphere, sphere_mesh);
-	createMeshBuffers(uploader, cone, cone_mesh);
+	torus_mesh.emplace(context.allocator, uploader, tour);
+	sphere_mesh.emplace(context.allocator, uploader, sphere);
+	cone_mesh.emplace(context.allocator, uploader, cone);
 
 	std::cout << "Vertices: " << tour.vertices.size() << std::endl;
 	std::cout << "Indices: " << tour.indices.size() << std::endl;
-	std::cout << "Index Count: " << torus_mesh.index_count << std::endl;
+	std::cout << "Index Count: " << torus_mesh.value().indexCount() << std::endl;
 
 	object_states[1].position = glm::vec3(1.6f, 0.0f, 0.0f);
 	object_states[1].rotation_x_degrees = 0.0f;
@@ -1794,9 +1759,9 @@ bool initialize() {
 void shutdown() {
 	auto& context = graphics::internal::context;
 	vkQueueWaitIdle(context.graphics_queue);
-	destroyMeshBuffers(torus_mesh);
-	destroyMeshBuffers(sphere_mesh);
-	destroyMeshBuffers(cone_mesh);
+	torus_mesh.reset();
+	sphere_mesh.reset();
+	cone_mesh.reset();
 	for (auto& material : materials) {
 		destroyTexture(material.albedo);
 		if (material.specular.image != VK_NULL_HANDLE) {
@@ -2253,16 +2218,17 @@ void render(const graphics::internal::FrameData& fd) {
 	vkCmdSetScissor(fd.command_buffer, 0, 1, &scissor);
 	vkCmdBindPipeline(fd.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
 
+	const VkBuffer vertex_buffer = torus_mesh.value().vertexBuffer();
 	vkCmdBindVertexBuffers(
 		fd.command_buffer,
 		0,
 		1,
-		&torus_mesh.vertex_buffer,
+		&vertex_buffer,
 		&offset
 	);
 	vkCmdBindIndexBuffer(
 		fd.command_buffer,
-		torus_mesh.index_buffer,
+		torus_mesh.value().indexBuffer(),
 		0,
 		VK_INDEX_TYPE_UINT32
 	);
@@ -2309,7 +2275,7 @@ void render(const graphics::internal::FrameData& fd) {
 
 		vkCmdDrawIndexed(
 			fd.command_buffer,
-			torus_mesh.index_count,
+			torus_mesh.value().indexCount(),
 			1,
 			0,
 			0,
