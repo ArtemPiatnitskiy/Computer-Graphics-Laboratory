@@ -94,6 +94,27 @@ target_sources(${PROJECT_NAME} PRIVATE
 	${imgui_SOURCE_DIR}/imgui_tables.cpp
 	${imgui_SOURCE_DIR}/imgui_widgets.cpp
 	${imgui_SOURCE_DIR}/imgui_demo.cpp
+	source/scene/mesh_data.cpp
+	source/scene/mesh_data.hpp
+	source/render/resource_uploader.cpp
+	source/render/resource_uploader.hpp
+	source/render/buffer_allocation.hpp
+	source/render/buffer_allocation.cpp
+	source/render/mesh_gpu.hpp
+	source/render/mesh_gpu.cpp
+	source/scene/camera.hpp
+	source/scene/camera.cpp
+	source/scene/scene.hpp
+	source/scene/scene.cpp
+	source/ui/scene_ui.hpp
+	source/ui/scene_ui.cpp
+	source/render/texture_gpu.hpp
+	source/render/texture_gpu.cpp
+	source/render/renderer.hpp
+	source/render/renderer.cpp
+	source/render/renderer_resources.cpp
+	source/render/renderer_pipeline.cpp
+	source/render/renderer_scene.cpp
 )
 
 # Compile shaders

@@ -89,12 +89,15 @@ void main() {
         float t = texturePC.time * texturePC.speed;
         vec2 uvA = fragUV + vec2(0.03 * t, 0.0);
         vec2 uvB = fragUV * 1.5 + vec2(-0.02 * t, 0.01 * t);
+        // vec2 uvA = fragUV + vec2(0.03 * t, 0.0);
+        // vec2 uvB = fragUV + vec2(0.02 * t, 0.01 * t);
 
         vec3 a = texture(albedoTexture, uvA).rgb;
         vec3 b = texture(albedoTexture, uvB).rgb;
         vec3 tint = vec3(0.75) + 0.25 * sin(vec3(t) + vec3(0.0, 2.0, 4.0));
 
         vec3 effectColor = mix(a, b, 0.5) * tint;
+        // vec3 effectColor = mix(a, b, 0.5);
         albedo = mix(albedo, effectColor, texturePC.strength);
     }
 
