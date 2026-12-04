@@ -4,6 +4,7 @@
 #include "../scene/scene.hpp"
 #include "mesh_gpu.hpp"
 #include "texture_gpu.hpp"
+#include "shadow_map.hpp"
 
 #include <array>
 #include <cstddef>
@@ -31,19 +32,27 @@ public:
 private:
     static constexpr uint32_t OBJECTS_COUNT = Scene::object_count;
     static constexpr uint32_t SCENE_COUNT = 1;
-    static constexpr uint32_t MATERIALS_COUNT = 2;
+    static constexpr uint32_t SHADOW_COUNT = 2;
+    static constexpr uint32_t MATERIALS_COUNT = 3;
 
     const graphics::internal::Context& context_;
     const Scene& scene_;
 
     struct SceneUniforms {
         alignas(16) glm::mat4 view_projection;
+        alignas(16) glm::mat4 light_view_projection;
+        alignas(16) glm::mat4 spot_view_projection;
         alignas(16) glm::vec4 camera_position;
         alignas(16) glm::vec4 ambient;
         alignas(16) glm::vec4 light_direction; // XYZ — направление к источнику; W не используется
         alignas(16) glm::vec4 light_color_intensity;
         alignas(16) glm::uvec4
             light_counts; // X — число точечных источников; Y — прожекторов; ZW пока не используются
+        alignas(16) glm::vec4 shadow_parameters; // X — включены ли тени солнца
+    };
+
+    struct ShadowUniforms {
+        alignas(16) glm::mat4 light_view_projection;
     };
 
     struct ModelUniforms {
@@ -66,7 +75,8 @@ private:
     };
 
     static_assert(sizeof(TexturePushConstants) == 16);
-    static_assert(sizeof(SceneUniforms) == 144);
+    static_assert(sizeof(SceneUniforms) == 288);
+    static_assert(sizeof(ShadowUniforms) == 64);
     static_assert(sizeof(ModelUniforms) == 96);
 
     struct MaterialResources {
@@ -78,6 +88,7 @@ private:
 
     VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
+    VkPipeline shadow_pipeline = VK_NULL_HANDLE;
     VkPipelineLayout marker_pipeline_layout = VK_NULL_HANDLE;
     VkPipeline marker_pipeline = VK_NULL_HANDLE;
     VkPipeline cone_pipeline = VK_NULL_HANDLE;
@@ -100,12 +111,21 @@ private:
     std::optional<MeshGpu> torus_mesh;
     std::optional<MeshGpu> sphere_mesh;
     std::optional<MeshGpu> cone_mesh;
+    std::optional<MeshGpu> plane_mesh;
 
     UniformResources scene_resources{};
+    UniformResources shadow_resources{};
+    UniformResources spot_shadow_resources{};
     UniformResources model_resources{};
 
     std::array<MaterialResources, MATERIALS_COUNT> materials{};
     std::optional<TextureGpu> black_texture;
+    std::optional<ShadowMap> shadow_map;
+    std::optional<ShadowMap> spot_shadow_map;    
+
+    VkImageLayout spot_shadow_map_layout =
+        VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImageLayout shadow_map_layout = VK_IMAGE_LAYOUT_UNDEFINED;
 
     bool samplers_dirty = false;
 
@@ -145,6 +165,7 @@ private:
                                 const TextureGpu& resources);
 
     void writeMaterialTextureDescriptors();
+    void writeShadowMapDescriptor(uint32_t binding, const ShadowMap& map);
     void writeStorageBufferDescriptor(uint32_t binding, VkBuffer buffer, VkDeviceSize bytes);
     void updateSamplers();
 
@@ -172,8 +193,21 @@ private:
                            const std::string& fragment_path, bool position_only = false,
                            VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
 
+    VkPipeline createShadowPipeline();
+    void recordShadowPass(
+        VkCommandBuffer command_buffer,
+        const ShadowMap& map,
+        VkDescriptorSet light_set,
+        VkImageLayout& map_layout,
+        bool draw_geometry
+    );
+
     glm::mat4 makeModelMatrix(const ObjectState& state);
     glm::mat4 makeSpotConeModel(const SpotLight& light);
+
+    glm::mat4 makeSunViewProjection() const;
+
+    glm::mat4 makeSpotViewProjection(const SpotLight& light) const;
 
     void drawLightMarker(VkCommandBuffer command_buffer, std::size_t uniform_index);
 

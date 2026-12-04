@@ -106,6 +106,89 @@ VkPipelineColorBlendAttachmentState Renderer::makeColorBlendAttachmentState() {
     return color_attachment;
 }
 
+VkPipeline Renderer::createShadowPipeline() {
+    VkShaderModule vertex_module = VK_NULL_HANDLE;
+    VkPipeline result = VK_NULL_HANDLE;
+
+    try {
+        vertex_module = createShaderModule("shaders/shadow.vert.spv");
+        const VkPipelineShaderStageCreateInfo stage = {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage = VK_SHADER_STAGE_VERTEX_BIT,
+            .module = vertex_module,
+            .pName = "main",
+        };
+
+        const auto binding = makeVertexBindingDescription();
+        const auto attributes = makeVertexPositionAttributeDescriptions();
+        const VkPipelineVertexInputStateCreateInfo vertex_input = {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+            .vertexBindingDescriptionCount = 1,
+            .pVertexBindingDescriptions = &binding,
+            .vertexAttributeDescriptionCount = 1, // Только позиция; stride остаётся sizeof(Vertex).
+            .pVertexAttributeDescriptions = attributes.data(),
+        };
+
+        const auto input_assembly = makeInputAssemblyState();
+        const auto viewport_state = makeViewportState();
+        auto rasterizer = makeRasterizationState();
+        rasterizer.depthBiasEnable = VK_TRUE;
+        const auto multisampling = makeMultisampleState();
+        const auto depth_stencil = makeDepthStencilState();
+
+        const VkDynamicState dynamic_states[] = {
+            VK_DYNAMIC_STATE_VIEWPORT,
+            VK_DYNAMIC_STATE_SCISSOR,
+            VK_DYNAMIC_STATE_DEPTH_BIAS,
+        };
+        const VkPipelineDynamicStateCreateInfo dynamic_state = {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+            .dynamicStateCount = static_cast<uint32_t>(std::size(dynamic_states)),
+            .pDynamicStates = dynamic_states,
+        };
+
+        const VkPipelineColorBlendStateCreateInfo color_blending = {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+            .attachmentCount = 0,
+        };
+        // Формат задаётся при создании pipeline; конкретный view выберет проход.
+        const VkPipelineRenderingCreateInfo rendering = {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+            .colorAttachmentCount = 0,
+            .depthAttachmentFormat = shadow_map.value().format(),
+        };
+
+        const VkGraphicsPipelineCreateInfo info = {
+            .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+            .pNext = &rendering,
+            .stageCount = 1,
+            .pStages = &stage,
+            .pVertexInputState = &vertex_input,
+            .pInputAssemblyState = &input_assembly,
+            .pViewportState = &viewport_state,
+            .pRasterizationState = &rasterizer,
+            .pMultisampleState = &multisampling,
+            .pDepthStencilState = &depth_stencil,
+            .pColorBlendState = &color_blending,
+            .pDynamicState = &dynamic_state,
+            .layout = pipeline_layout,
+            .renderPass = VK_NULL_HANDLE,
+        };
+
+        if (vkCreateGraphicsPipelines(context_.device, VK_NULL_HANDLE, 1, &info, nullptr,
+                                      &result) != VK_SUCCESS) {
+            throw std::runtime_error("Failed to create shadow graphics pipeline");
+        }
+    } catch (...) {
+        vkDestroyPipeline(context_.device, result, nullptr);
+        vkDestroyShaderModule(context_.device, vertex_module, nullptr);
+        throw;
+    }
+
+    vkDestroyShaderModule(context_.device, vertex_module, nullptr);
+    return result;
+}
+
 VkPipeline Renderer::createGraphicsPipeline(VkPipelineLayout pipeline_layout,
                                             const std::string& vertex_path,
                                             const std::string& fragment_path, bool position_only,

@@ -21,4 +21,6 @@ Mesh makeSphere(uint32_t stacks, uint32_t slices);
 
 Mesh makeConeLines(uint32_t segments);
 
+Mesh makePlane(float size = 1.0f); // size — полная длина стороны квадрата
+
 } // namespace application

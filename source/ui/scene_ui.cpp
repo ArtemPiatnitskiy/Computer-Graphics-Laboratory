@@ -147,6 +147,19 @@ namespace application {
 				sampling_changed = true;
 			}
 			ImGui::Checkbox("Show Light Markers", &scene_.settings.show_light_markers);
+			if (ImGui::CollapsingHeader("Shadows", ImGuiTreeNodeFlags_DefaultOpen)) {
+				ImGui::Checkbox("Sun shadows", &scene_.shadows.enabled);
+                ImGui::Checkbox("Spot shadows", &scene_.spot_enabled);
+				float coverage = 2.0f * scene_.shadows.half_extent;
+				if (ImGui::SliderFloat("Coverage size", &coverage, 2.0f, 60.0f,
+									  "%.1f units", ImGuiSliderFlags_AlwaysClamp)) {
+					scene_.shadows.half_extent = coverage * 0.5f;
+				}
+				ImGui::SliderFloat("Depth bias", &scene_.shadows.depth_bias_constant,
+								   0.0f, 10.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+				ImGui::SliderFloat("Slope bias", &scene_.shadows.depth_bias_slope,
+								   0.0f, 5.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+			}
 			if (ImGui::CollapsingHeader("Camera", ImGuiTreeNodeFlags_DefaultOpen)) {
 				drawCameraControls();
 			}
@@ -180,7 +193,8 @@ namespace application {
 	void SceneUI::drawMaterialControls(ObjectState& object) {
 		const char* material_names[] = {
 			"Space",
-			"Milky Way"
+			"Milky Way",
+			"Limestone"
 		};
 
 		ImGui::Combo(
@@ -223,6 +237,8 @@ namespace application {
 			ImGui::RadioButton("Object 1", &selected_object, 0);
 			ImGui::SameLine();
 			ImGui::RadioButton("Object 2", &selected_object, 1);
+            ImGui::SameLine();
+            ImGui::RadioButton("Floor", &selected_object, 2);
 		}
 
 		// Анимация выбранного объекта продолжается и при свёрнутом окне.

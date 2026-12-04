@@ -135,4 +135,20 @@ Mesh makeConeLines(uint32_t segments) {
     return mesh;
 }
 
+Mesh makePlane(float size) {
+    Mesh mesh;
+
+    const float half_size = size * 0.5f;
+
+    mesh.vertices = {
+        {-half_size, 0.0f, -half_size, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f},
+        { half_size, 0.0f, -half_size, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f},
+        { half_size, 0.0f,  half_size, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f},
+        {-half_size, 0.0f,  half_size, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f}
+    };
+
+    mesh.indices = {0, 2, 1, 0, 3, 2};
+    return mesh;
+}
+
 }

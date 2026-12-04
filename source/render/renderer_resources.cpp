@@ -182,15 +182,21 @@ Renderer::createDescriptorSetLayout(const VkDescriptorSetLayoutBinding* bindings
 
 VkDescriptorPool Renderer::createDescriptorPool() {
     const VkDescriptorPoolSize pool_sizes[] = {
-        {.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = OBJECTS_COUNT + SCENE_COUNT},
-        {.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 2 * SCENE_COUNT},
+        {.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = SCENE_COUNT + SHADOW_COUNT},
+        // Оба набора выделяются с scene_set_layout, содержащим два SSBO-binding.
+        {.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+         .descriptorCount = 2 * (SCENE_COUNT + SHADOW_COUNT)},
         {.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, .descriptorCount = MATERIALS_COUNT},
-        {.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-         .descriptorCount = 3 * MATERIALS_COUNT}};
+        {
+            .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            .descriptorCount =
+                3 * MATERIALS_COUNT + 2 * (SCENE_COUNT + SHADOW_COUNT)
+            }
+        };
 
     const VkDescriptorPoolCreateInfo pool_info = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .maxSets = SCENE_COUNT + MATERIALS_COUNT,
+        .maxSets = SCENE_COUNT + SHADOW_COUNT + MATERIALS_COUNT,
         .poolSizeCount = static_cast<uint32_t>(std::size(pool_sizes)),
         .pPoolSizes = pool_sizes,
     };
@@ -261,6 +267,25 @@ void Renderer::writeTextureDescriptor(VkDescriptorSet descriptor_set, uint32_t b
                                                    .pImageInfo = &image_info};
 
     vkUpdateDescriptorSets(context_.device, 1, &descriptor_write, 0, nullptr);
+}
+
+void Renderer::writeShadowMapDescriptor(
+    uint32_t binding,
+    const ShadowMap& map) {
+    const VkDescriptorImageInfo image_info = {
+        // Сэмплер сравнения уже закреплён в scene_set_layout.
+        .imageView = map.imageView(),
+        .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    };
+    const VkWriteDescriptorSet write = {
+        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .dstSet = scene_resources.descriptor_set,
+        .dstBinding = binding,
+        .descriptorCount = 1,
+        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        .pImageInfo = &image_info,
+    };
+    vkUpdateDescriptorSets(context_.device, 1, &write, 0, nullptr);
 }
 
 void Renderer::writeMaterialTextureDescriptors() {

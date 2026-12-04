@@ -23,6 +23,12 @@ namespace application {
         object_states[1].rotation_x_degrees = 0.0f;
         object_states[1].scale = glm::vec3(0.45f);
         object_states[1].color = glm::vec3(0.5f, 0.8f, 1.0f);
+
+        auto& floor = object_states[2];
+        floor.mesh_type = MeshType::Plane;
+        floor.position = glm::vec3(0.0f, -1.3f, 0.0f);
+        floor.material_index = 2;
+        floor.specular_color = glm::vec3(0.0f);
     }
 
     void Scene::animateFigure(double time, ObjectState& state) {

@@ -7,7 +7,13 @@
 #include <optional>
 
 namespace application {
+    enum class MeshType {
+        Torus,
+        Plane
+    };
+
     struct ObjectState {
+        MeshType mesh_type = MeshType::Torus;
         glm::vec3 position{0.0f};
         float rotation_x_degrees = 0.0f;
         float rotation_y_degrees = 0.0f;
@@ -63,6 +69,13 @@ namespace application {
         float trajectory_size = 0.6f;
     };
 
+    struct ShadowSettings {
+        bool enabled = true;
+        float half_extent = 8.0f;
+        float depth_bias_constant = 1.25f;
+        float depth_bias_slope = 1.0f;
+    };
+
     struct SceneSettings {
         int texture_filter = 1;       // 0 — nearest, 1 — linear
         int texture_address_mode = 0; // 0 — repeat, 1 — mirror, 2 — clamp
@@ -70,7 +83,7 @@ namespace application {
     };
 
     struct Scene {
-        static constexpr std::size_t object_count = 2;
+        static constexpr std::size_t object_count = 3; // два тора и пол
         Camera camera;
         std::array<ObjectState, object_count> object_states{};
         AmbientLight ambient_light;
@@ -80,12 +93,17 @@ namespace application {
         std::vector<SpotLight> spot_lights{SpotLight{}};
 
         SceneSettings settings;
+        ShadowSettings shadows;
 
         AnimationSettings animation;
 
         void animateFigure(double time, ObjectState& state);
 
         Scene();
+
+
+        bool spot_enabled = false;
+        int spot_light_index = 0;
 
     private:
         double animation_phase = 0.0;

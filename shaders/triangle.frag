@@ -3,16 +3,21 @@
 layout(location = 0) in vec3 fragNormal;
 layout(location = 1) in vec3 fragWorldPosition;
 layout(location = 2) in vec2 fragUV;
+layout(location = 3) in vec4 fragShadowPosition;
+layout(location = 4) in vec4 fragSpotShadowPosition;
 
 layout(location = 0) out vec4 outColor;
 
 layout(std140, set = 0, binding = 0) uniform Scene {
     mat4 view_projection;
+    mat4 light_view_projection;
+    mat4 spot_view_projection;
     vec4 camera_position;
     vec4 ambient; // RGB цвет + интенсивность
     vec4 light_direction; // XYZ — направление к источнику; W не используется
     vec4 light_color_intensity; // RGB цвет + интенсивность
     uvec4 light_counts; // X — число точечных источников; Y — прожекторов; ZW пока не используются
+    vec4 shadow_parameters;
 } scene;
 
 layout(std140, set = 1, binding = 0) uniform ModelData {
@@ -44,6 +49,8 @@ layout(std430, set = 0, binding = 2) readonly buffer SpotLights {
 layout(set = 1, binding = 1) uniform sampler2D albedoTexture;
 layout(set = 1, binding = 2) uniform sampler2D specularTexture;
 layout(set = 1, binding = 3) uniform sampler2D emissiveTexture;
+layout(set = 0, binding = 3) uniform sampler2DShadow sunShadowMap;
+layout(set = 0, binding = 4) uniform sampler2DShadow spotShadowMap;
 
 layout(std430, push_constant) uniform TextureEffect {
     uint effect_enabled;
@@ -51,6 +58,38 @@ layout(std430, push_constant) uniform TextureEffect {
     float speed;
     float strength;
 } texturePC;
+
+float sunlightVisibility() {
+    if (scene.shadow_parameters.x < 0.5 || fragShadowPosition.w <= 0.0) return 1.0;
+    vec3 projected = fragShadowPosition.xyz / fragShadowPosition.w;
+    vec2 uv = projected.xy * 0.5 + 0.5;
+    if (projected.z <= 0.0 || projected.z >= 1.0 ||
+        any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 1.0;
+    return texture(sunShadowMap, vec3(uv, projected.z));
+}
+
+float spotlightVisibility() {
+    if (scene.shadow_parameters.y < 0.5) {
+        return 1.0;
+    }
+
+    if (fragSpotShadowPosition.w <= 0.0) {
+        return 1.0;
+    }
+
+    vec3 projected =
+        fragSpotShadowPosition.xyz / fragSpotShadowPosition.w;
+
+    vec2 uv = projected.xy * 0.5 + 0.5;
+
+    if (projected.z <= 0.0 || projected.z >= 1.0 ||
+        any(lessThan(uv, vec2(0.0))) ||
+        any(greaterThan(uv, vec2(1.0)))) {
+        return 1.0;
+    }
+
+    return texture(spotShadowMap, vec3(uv, projected.z));
+}
 
 void main() {
     vec3 V = normalize(
@@ -110,7 +149,7 @@ void main() {
     
     vec3 color = 
         ambientLight * albedo +
-        directLight * (diffuse * albedo + specularColor * specular);
+        sunlightVisibility() * directLight * (diffuse * albedo + specularColor * specular);
 
     for (uint i = 0; i < scene.light_counts.x; ++i) {
         PointLight pointLight = pointLights.point_lights[i];
@@ -180,7 +219,14 @@ void main() {
         vec3 lightPower = (spotLight.color_intensity.rgb * spotLight.color_intensity.w) / distanceSquared;
         lightPower *= cone;
 
-        color += lightPower * (albedo * pointDiffuse + specularColor * pointSpecular);
+        float visibility = 1.0;
+
+        if (i == scene.light_counts.z) {
+            visibility = spotlightVisibility();
+        }
+
+        color += visibility * lightPower *
+            (albedo * pointDiffuse + specularColor * pointSpecular);
     }
 
     color += texture(emissiveTexture, fragUV).rgb;

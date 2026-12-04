@@ -115,6 +115,9 @@ target_sources(${PROJECT_NAME} PRIVATE
 	source/render/renderer_resources.cpp
 	source/render/renderer_pipeline.cpp
 	source/render/renderer_scene.cpp
+	source/render/renderer_shadow.cpp
+	source/render/shadow_map.hpp
+	source/render/shadow_map.cpp
 )
 
 # Compile shaders
@@ -147,6 +150,8 @@ if(GLSLC_FOUND)
 	compile_shader(triangle.frag)
 	compile_shader(marker.vert)
 	compile_shader(marker.frag)
+	compile_shader(shadow.vert)
+	# compile_shader(shadow_map.frag)
 
 	add_custom_target(shaders DEPENDS ${_SHADER_BINARIES})
 	add_dependencies(${PROJECT_NAME} shaders)
